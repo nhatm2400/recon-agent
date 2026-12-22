@@ -86,6 +86,7 @@ def test_requests_from_other_sites_or_malformed_are_rejected(client):
         ).status_code
         == 400
     )
+    assert decide(client, good | {"note": "x" * 1_000_000}).status_code == 413
     assert decide(client, good, actor=" ").status_code == 409
     assert client.get("/api/cases/DHKHACXXXX").status_code == 404
     assert client.get("/api/cases").json()["done"] == 0

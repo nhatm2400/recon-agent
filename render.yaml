@@ -1,0 +1,9 @@
+# Bản chạy thử công khai trên Render: vào New > Blueprint rồi chọn repo này.
+services:
+  - type: web
+    name: recon-agent
+    runtime: python
+    plan: free
+    buildCommand: pip install -e .
+    startCommand: python -m recon demo --public --port $PORT
+    healthCheckPath: /

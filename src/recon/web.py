@@ -25,6 +25,7 @@ from .summary import Summary
 
 PAGE = Path(__file__).parent / "page"
 SHOWN = 50, 1000  # số mục một lần xem: mặc định và tối đa
+MAX_BODY = 1_000_000  # byte, đủ cho vài nghìn quyết định một lần gửi
 SEVERAL = "several"  # đơn có nhiều lỗi
 GROUPS = (UNKNOWN, SEVERAL, *reversed(KINDS))
 DONE, CHANGED = "done", "changed"  # đã duyệt; đã duyệt nhưng số liệu gốc đổi sau đó
@@ -42,8 +43,13 @@ async def body(request: Request) -> dict:
     # Trang web khác không gửi được kiểu nội dung này sang đây, nên không bấm duyệt thay được.
     if request.headers.get("content-type", "").split(";")[0] != "application/json":
         raise HTTPException(415, "chỉ nhận JSON")
+    raw = b""
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > MAX_BODY:
+            raise HTTPException(413, "gửi quá nhiều dữ liệu một lần")
     try:
-        data = await request.json()
+        data = json.loads(raw)
     except ValueError as e:
         raise HTTPException(400, "JSON hỏng") from e
     if not isinstance(data, dict) or not isinstance(data.get("actor"), str):
@@ -72,7 +78,9 @@ def seal(choices: list[Choice]) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def build_app(ledger: Ledger, hosts: tuple[str, ...] = ("127.0.0.1", "localhost")) -> Starlette:
+def build_app(
+    ledger: Ledger, hosts: tuple[str, ...] = ("127.0.0.1", "localhost"), notice: str = ""
+) -> Starlette:
     book, summary = ledger.book, Summary(ledger.book)
     proposals = summary.proposed
     claimed = {p.bank_id: p.ref for p in proposals.values() if p.bank_id}
@@ -157,6 +165,7 @@ def build_app(ledger: Ledger, hosts: tuple[str, ...] = ("127.0.0.1", "localhost"
                 "groups": {label: len(found) for label, found in groups.items()},
                 "done": len(good),
                 "changed": len(changed),
+                "notice": notice,
                 "total": len(refs),
                 "rows": [row(ref, decisions.get(ref)) for ref in refs[:shown]],
                 "sure": {
