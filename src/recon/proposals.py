@@ -26,6 +26,8 @@ class Proposal:
     bank_id: str
     reason: str
     action: str
+    quote: str = ""  # đoạn nội dung chuyển khoản mà agent dựa vào
+    belongs: str = ""  # theo agent, đoạn đó có phải của khách này không: yes, no, unsure
 
 
 def fits(case: Case, label: str) -> bool:
@@ -46,8 +48,10 @@ def fits(case: Case, label: str) -> bool:
 
 
 class ProposalBook:
-    def __init__(self, result: Result, path: Path):
+    def __init__(self, result: Result, path: Path, claimed: dict[str, str] | None = None):
+        """claimed: các dòng sao kê đã có chủ, {mã dòng: mã đơn}."""
         self.result = result
+        self.claimed = dict(claimed or {})
         self.cases = {c.ref: c for c in result.cases}
         self.unlinked = {b.line_id: b for b in result.unlinked}
         self.path = path
@@ -58,9 +62,16 @@ class ProposalBook:
                 old = Proposal(**json.loads(line))
                 if old.ref not in self.cases:
                     raise ValueError(f"{path} thuộc bộ dữ liệu khác, hãy xóa hoặc đổi tên file này")
-                self.saved[old.ref] = old
+                self.remember(old)
 
-    def check(self, ref: str, label: str, bank_id: str, reason: str) -> None:
+    def remember(self, proposal: Proposal) -> None:
+        self.saved[proposal.ref] = proposal
+        if proposal.bank_id:
+            self.claimed[proposal.bank_id] = proposal.ref
+
+    def check(
+        self, ref: str, label: str, bank_id: str, reason: str, quote: str = "", belongs: str = "no"
+    ) -> None:
         if ref not in self.cases:
             raise ValueError(f"{ref} không phải case đang mở")
         if ref in self.saved:
@@ -72,6 +83,12 @@ class ProposalBook:
         case = self.cases[ref]
         if not fits(case, label):
             raise ValueError(f"số liệu của {ref} không khớp với kết luận {label}")
+        # Kết luận phải đi theo bằng chứng: mô hình hay nhận ra tên người lạ mà vẫn gắn tiền.
+        if belongs != {WRONG_REF: "yes", MISSING_RECORD: "no"}.get(label, belongs):
+            raise ValueError(
+                "belongs=yes thì chọn wrong_ref, belongs=no thì tiền là của người khác nên không "
+                "được chọn wrong_ref, không chắc thì chọn unknown"
+            )
         if label != WRONG_REF:
             if bank_id:
                 raise ValueError("chỉ wrong_ref mới có bank_id")
@@ -81,14 +98,19 @@ class ProposalBook:
             raise ValueError(f"không có dòng sao kê chưa gắn nào mang mã {bank_id!r}")
         if (line.booked, line.amount) != (pay.payout, pay.net):
             raise ValueError(f"{bank_id} khác ngày hoặc khác số tiền với khoản cổng đã chuyển")
-        owner = next((p.ref for p in self.saved.values() if p.bank_id == bank_id), None)
-        if owner:
-            raise ValueError(f"{bank_id} đã được đề xuất cho {owner}")
+        if bank_id in self.claimed:
+            raise ValueError(f"{bank_id} đã được gắn cho {self.claimed[bank_id]}")
+        if not quote.strip() or quote.strip().upper() not in line.memo.upper():
+            raise ValueError(f"quote phải chép nguyên văn từ nội dung của {bank_id}")
 
-    def add(self, ref: str, label: str, bank_id: str, reason: str) -> Proposal:
-        self.check(ref, label, bank_id, reason)
-        proposal = Proposal(ref, label, bank_id, reason.strip(), ACTIONS[label])
+    def add(
+        self, ref: str, label: str, bank_id: str, reason: str, quote: str = "", belongs: str = "no"
+    ) -> Proposal:
+        self.check(ref, label, bank_id, reason, quote, belongs)
+        proposal = Proposal(
+            ref, label, bank_id, reason.strip(), ACTIONS[label], quote.strip(), belongs
+        )
         with self.path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(asdict(proposal), ensure_ascii=False) + "\n")
-        self.saved[ref] = proposal
+        self.remember(proposal)
         return proposal

@@ -11,13 +11,9 @@ from .gemini import Gemini, LLMError
 from .generate import Generator
 from .models import UNKNOWN, Truth, read_csv
 from .score import report, score
-from .server import load_book
+from .server import load_book, proposals_path
 
 SCOPES = {"unknown": "luật + agent", "all": "chỉ agent"}
-
-
-def proposals_path(data: Path, scope: str) -> Path:
-    return data / f"proposals-{scope}.jsonl"
 
 
 def by_rules(book) -> list[Prediction]:
@@ -26,15 +22,14 @@ def by_rules(book) -> list[Prediction]:
 
 def run(data: Path) -> None:
     truth = read_csv(data / "truth.csv", Truth)
-    book = load_book(data, proposals_path(data, "unknown"))
+    book = load_book(data, "unknown")
     rules = by_rules(book)
     print("## Chỉ luật\n")
     print(report(score(book.result, rules, truth)))
     for scope, title in SCOPES.items():
-        path = proposals_path(data, scope)
-        if not path.exists():
+        saved = load_book(data, scope).saved
+        if not saved:
             continue
-        saved = load_book(data, path).saved
         # Case agent chưa xử lý: giữ kết quả của luật, hoặc tính là unknown nếu chỉ chấm agent.
         rest = {p.ref: p if scope == "unknown" else Prediction(p.ref, UNKNOWN) for p in rules}
         agent = {ref: Prediction(ref, p.label, p.bank_id) for ref, p in saved.items()}
@@ -43,15 +38,14 @@ def run(data: Path) -> None:
 
 
 async def run_agent(data: Path, scope: str, limit: int | None) -> None:
-    path = proposals_path(data, scope)
-    book = load_book(data, path)
+    book = load_book(data, scope)
     todo = sorted(p.ref for p in by_rules(book) if scope == "all" or p.label == UNKNOWN)
     todo = [ref for ref in todo if ref not in book.saved][:limit]
     if not todo:
         print("Không còn case nào cần xử lý")
         return
     llm, traces = Gemini(), []
-    args = ["-m", "recon.server", "--data", str(data), "--proposals", str(path)]
+    args = ["-m", "recon.server", "--data", str(data), "--scope", scope]
     async with Client(StdioServerParameters(command=sys.executable, args=args)) as client:
         try:
             for i, ref in enumerate(todo, 1):
