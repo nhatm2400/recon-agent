@@ -23,17 +23,22 @@ warnings.filterwarnings("ignore", module="openpyxl")  # như file thiếu kiểu
 # Với mỗi loại file: các trường phải có, các trường có thể bỏ, và trường ngày.
 FIELDS = {
     "orders": ("file ref created customer amount channel status", "", "created"),
-    "settlement": ("file txn_id channel ref paid gross fee payout", "batch_id type net", "paid"),
+    "settlement": ("file txn_id channel ref paid gross payout", "batch_id type fee net", "paid"),
     "bank": ("file booked memo", "line_id amount amount_in amount_out balance", "booked"),
 }
 SKIP = "skip"
 DAY = re.compile(
     r"(?:[\d:]+ )?(?:(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})|(\d{4})[/.-](\d{1,2})[/.-](\d{1,2}))"
-    r"(?:[T ,].*)?"
+    r"(?:[T ,].*)?|(20\d\d)(\d\d)(\d\d)(?:\d{6})?"
 )
 UNIT = re.compile(r"VND|VNĐ|đồng|[đ₫+\s]", re.IGNORECASE)
-# Chấm hay phẩy đều có thể là dấu phân nhóm. Phần lẻ phải bằng 0 vì tiền Việt không có xu.
-MONEY = re.compile(r"(\d{1,3}(?:\.\d{3})+|\d{1,3}(?:,\d{3})+|\d+)(?:[.,]0{1,2})?")
+# Chấm hay phẩy đều có thể là dấu phân nhóm. Phần lẻ phải bằng 0 vì tiền Việt không có xu, và không
+# được có đúng ba số 0: "1250.000" có thể là một triệu hai trăm năm mươi nghìn gõ thiếu dấu.
+CENTS = "(?:00?|0{4,})"
+MONEY = re.compile(
+    rf"(\d{{1,3}}(?:\.\d{{3}})+)(?:,{CENTS})?|(\d{{1,3}}(?:,\d{{3}})+)(?:\.{CENTS})?"
+    rf"|(\d+)(?:[.,]{CENTS})?"
+)
 CODES = {"ref", "txn_id", "batch_id", "line_id"}
 SHORTENED = re.compile(r"\d(?:[.,]\d+)?E\+\d+")  # mã 123456789012 thành 1.23457E+11
 RESAVE = "hãy mở bằng Excel rồi lưu thành .xlsx không có mật khẩu, hoặc CSV UTF-8"
@@ -49,11 +54,11 @@ def tidy(text: str) -> str:
 
 
 def to_date(text: str) -> date:
-    """Ngày trước tháng sau, hoặc kiểu 2026-11-05. Có kèm giờ cũng được."""
+    """Ngày trước tháng sau, hoặc kiểu 2026-11-05 và 20261105. Có kèm giờ cũng được."""
     if found := DAY.fullmatch(text):
         day, month, year, *iso = found.groups()
         try:
-            return date(*map(int, (year, month, day) if year else iso))
+            return date(*map(int, (year, month, day) if year else filter(None, iso)))
         except ValueError:
             pass
     raise ValueError(f"không đọc được ngày '{text}'")
@@ -66,7 +71,7 @@ def to_money(text: str) -> int:
         return 0
     if not (found := MONEY.fullmatch(cell.strip("-()"))):
         raise ValueError(f"không đọc được số tiền '{text}'")
-    amount = int(re.sub(r"[.,]", "", found[1]))
+    amount = int(re.sub(r"[.,]", "", found[found.lastindex]))
     return -amount if set(cell) & set("-(") else amount
 
 
@@ -106,40 +111,59 @@ def sheets(path: Path) -> Iterator[tuple[str, Rows]]:
         text = "<"
     if text.lstrip().startswith("<"):  # file .xls cũ, hoặc trang web được đặt đuôi .xls
         raise ValueError(f"{path.name}: không đọc được, {RESAVE}")
-    for mark in ",;\t":
+    for mark in ",;\t|":
         rows = csv.reader(io.StringIO(text), delimiter=mark, strict=True)
         yield "", ((rows.line_num, row) for row in rows)
 
 
-def table(path: Path, columns: dict[str, str]) -> Iterator[tuple[int, dict[str, str]]]:
+def place(column: str | int, heads: list[str]) -> int | None:
+    """Vị trí của cột, theo tên trong dòng tiêu đề hoặc theo số thứ tự đếm từ 1."""
+    if isinstance(column, int):
+        return column - 1 if 0 < column <= len(heads) else None
+    name = tidy(str(column)).casefold()
+    return heads.index(name) if heads.count(name) == 1 else None
+
+
+def table(path: Path, columns: dict[str, str | int]) -> Iterator[tuple[int, dict[str, str]]]:
     """Số dòng và các ô cần lấy. Phía trên dòng tiêu đề có thể có tên ngân hàng, số tài khoản..."""
-    names = {field: tidy(name).casefold() for field, name in columns.items()}
+
+    def wanted(row: list[str]) -> dict[str, str]:
+        return {field: tidy("".join(row[i : i + 1])) for field, i in at.items()}
+
+    untitled = all(isinstance(column, int) for column in columns.values())
     closest, used, number = (list(columns.values()), []), None, 0
     for sheet, rows in sheets(path):
-        above, at = [], {}
+        above, at, early = [], {}, []
         try:
             for number, row in rows:
-                if at:
-                    yield number, {f: tidy("".join(row[i : i + 1])) for f, i in at.items()}
-                    continue
-                # Tiêu đề có khi gồm hai hàng: "Số tiền" ở trên, "Nợ" và "Có" ở dưới.
-                cells = [tidy(cell) for cell in row]
-                titles = [low or high for low, high in zip_longest(cells, above, fillvalue="")]
-                heads, above = [title.casefold() for title in titles], cells
-                missing = [columns[f] for f, name in names.items() if heads.count(name) != 1]
-                closest = min(closest, (missing, titles), key=lambda found: len(found[0]))
-                if not missing:
+                if not at:
+                    # Tiêu đề có khi gồm hai hàng: "Số tiền" ở trên, "Nợ" và "Có" ở dưới.
+                    cells = [tidy(cell) for cell in row]
+                    titles = [low or high for low, high in zip_longest(cells, above, fillvalue="")]
+                    heads, above = [title.casefold() for title in titles], cells
+                    places = {field: place(column, heads) for field, column in columns.items()}
+                    missing = [columns[field] for field, i in places.items() if i is None]
+                    closest = min(closest, (missing, titles), key=lambda found: len(found[0]))
+                    if missing:
+                        if untitled:
+                            early.append((number, row))
+                        continue
                     if used:
                         both = f"trang '{used}' và trang '{sheet}' đều có các cột cần đọc"
                         raise ValueError(f"{path.name}: {both}, hãy gộp lại hoặc xóa bớt một trang")
-                    at, used = {f: heads.index(name) for f, name in names.items()}, sheet
+                    at, used = places, sheet
+                    if not untitled:
+                        continue
+                    # Không có dòng tiêu đề thì mọi dòng đều là dữ liệu, kể cả dòng thiếu ô ở đầu.
+                    yield from ((i, wanted(first)) for i, first in early)
+                yield number, wanted(row)
         except csv.Error:
             if at:  # đọc tiếp thì nhiều dòng có thể dính thành một
                 raise ValueError(f"{path.name} dòng {number + 1}: sai dấu ngoặc kép") from None
         if used == "":  # file CSV chỉ có một cách ngăn cột đúng
             return
     if used is None:
-        missing, titles = (", ".join(filter(None, found)) for found in closest)
+        missing, titles = (", ".join(map(str, filter(None, found))) for found in closest)
         raise ValueError(f"{path.name}: không có, hoặc có hai cột tên {missing}. File có: {titles}")
 
 
@@ -171,8 +195,8 @@ class Importer:
         self.folder, self.config, self.fees = path.parent, config, {}
         for name, rate in config.get("fees", {}).items():
             try:
-                check(f"phí của {name}", rate.keys(), "percent", "fixed")
-                self.fees[name] = Decimal(rate["percent"]), int(rate.get("fixed", 0))
+                check(f"phí của {name}", rate.keys(), "percent" if rate else "", "fixed")
+                self.fees[name] = rate and (Decimal(rate["percent"]), int(rate.get("fixed", 0)))
             except (AttributeError, ArithmeticError):
                 example = "{ percent = 2.2, fixed = 1650 }"
                 raise ValueError(f"phí của {name} phải ghi kiểu {example}") from None
@@ -192,7 +216,7 @@ class Importer:
             check(f"phần {section}", columns.keys() | fixed.keys(), needed, extra)
             self.values = {tidy(word).casefold(): value for word, value in values.items()}
             self.year_first: dict[str, bool] = {}  # cách viết ngày của từng cột trong file này
-            file, before, balances = columns.pop("file"), len(found), []
+            file, before, balances = str(columns.pop("file")), len(found), []
             for number, cells in table(self.folder / file, columns):
                 cells |= fixed
                 try:
@@ -254,25 +278,37 @@ class Importer:
         return Order(c["ref"], created, c["customer"], amount, channel, status)
 
     def payment(self, c: dict[str, str]) -> Settlement:
-        if not c["txn_id"]:
+        if "fee" not in c and "net" not in c:
+            raise ValueError("cần ghép cột fee, hoặc cột net")
+        type_ = self.word(c["type"], ("payment", "refund", "fee")) if "type" in c else "payment"
+        channel, txn_id = self.word(c["channel"], tuple(self.fees)), c["txn_id"]
+        paid, payout = self.day(c, "paid"), self.day(c, "payout")
+        batch = c.get("batch_id") or f"{channel} {payout:%d/%m/%Y}"
+        if type_ == "fee":  # cổng trừ thẳng vào lô tiền, có khi không ghi mã nào
+            amounts = (to_money(c.get(name) or "0") for name in ("net", "fee", "gross"))
+            fee = abs(next(filter(None, amounts), 0))
+            code = txn_id or f"PHI-{paid:%y%m%d}-{payout:%y%m%d}"
+            code = self.unique(code, (type_, paid, fee) if txn_id else (len(self.seen[code]),))
+            ids = code, batch, channel, c["ref"] or code
+            return Settlement(*ids, type_, paid, 0, fee, -fee, payout, 0)
+        if not txn_id:
             raise ValueError("thiếu mã giao dịch")
-        channel = self.word(c["channel"], tuple(self.fees))
-        gross, fee = to_money(c["gross"]), abs(to_money(c["fee"] or "0"))
-        type_ = "payment" if gross > 0 else "refund"
-        if "type" in c:
-            type_ = self.word(c["type"], ("payment", "refund"))
-        sign = 1 if type_ == "payment" else -1
-        gross = sign * abs(gross)
-        net = sign * abs(to_money(c["net"])) if "net" in c else gross - fee
-        agreed = 0
+        gross, agreed = to_money(c["gross"]), 0
+        if type_ == "refund" or gross < 0:  # có cổng ghi số tiền hoàn là số dương
+            type_, gross = "refund", -abs(gross)
+        fee = abs(to_money(c["fee"] or "0")) if "fee" in c else None
+        net = to_money(c["net"]) if "net" in c else gross - fee
+        if type_ == "refund":
+            net = -abs(net)
+        if fee is None:
+            fee = gross - net
         if type_ == "payment":
-            percent, fixed = self.fees[channel]
+            # Không khai phí theo hợp đồng thì coi phí cổng thu là đúng.
+            percent, fixed = self.fees[channel] or (Decimal(0), fee)
             agreed = int(percent * gross / 100 + fixed + Decimal("0.5"))
             if abs(fee - agreed) <= 1:  # mỗi cổng làm tròn một kiểu
                 agreed = fee
-        paid, payout = self.day(c, "paid"), self.day(c, "payout")
-        batch = c.get("batch_id") or f"{channel} {payout:%d/%m/%Y}"
-        txn_id = self.unique(c["txn_id"], (type_, paid, gross))
+        txn_id = self.unique(txn_id, (type_, paid, gross))
         ids = txn_id, batch, channel, c["ref"] or txn_id
         return Settlement(*ids, type_, paid, gross, fee, net, payout, agreed)
 

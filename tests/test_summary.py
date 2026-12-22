@@ -7,6 +7,7 @@ from test_recon import BATCH, D4, GATE, ORDER, PAID, PAY, PAYOUT, REF, REFUND, m
 
 from recon.generate import Generator
 from recon.ledger import Decision, Ledger
+from recon.models import Carried
 from recon.proposals import Book
 from recon.summary import Summary, gaps
 
@@ -66,6 +67,17 @@ def test_a_short_batch_and_strange_rows_still_add_up(tmp_path):
     short, odd = replace(PAYOUT, amount=PAYOUT.amount - 5_500), replace(PAY, net=PAY.net - 7)
     for rows in ([PAY], [odd]):  # cổng ghi số thực nhận không bằng số thu trừ phí
         explained(Summary(book_of(tmp_path, GATE, rows, [short])))
+
+
+def test_a_fee_taken_from_the_batch_has_its_own_row(tmp_path):
+    fee = replace(PAY, txn_id="PHI", ref="PHI", type="fee", gross=0, fee=55_000, net=-55_000)
+    paid = replace(PAYOUT, amount=PAYOUT.amount - 55_000)
+    book = book_of(tmp_path, GATE, [PAY, fee], [paid])
+    assert not book.cases  # lô về đủ, và khoản phí không bị báo là giao dịch thiếu đơn
+    assert explained(Summary(book))["charges"] == (1, -55_000)
+    waiting = match([], [], [paid], carried=Carried([], [PAY, fee]))  # lô chờ từ kỳ trước
+    found = explained(Summary(Book(waiting, tmp_path / "names-x.jsonl")))
+    assert found["carried"] == (1, paid.amount) and "charges" not in found
 
 
 def test_a_late_and_short_payout_linked_by_hand(tmp_path):
