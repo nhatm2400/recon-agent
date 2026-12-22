@@ -19,7 +19,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from .ledger import Choice, Ledger, Refused
+from .ledger import Choice, Decision, Ledger, Refused
 from .models import KINDS, OK, UNKNOWN, actions_for, bank_name, contract_fee
 from .summary import Summary
 
@@ -27,6 +27,7 @@ PAGE = Path(__file__).parent / "page"
 SHOWN = 50, 1000  # số mục một lần xem: mặc định và tối đa
 SEVERAL = "several"  # đơn có nhiều lỗi
 GROUPS = (UNKNOWN, SEVERAL, *reversed(KINDS))
+DONE, CHANGED = "done", "changed"  # đã duyệt; đã duyệt nhưng số liệu gốc đổi sau đó
 CHOICES = TypeAdapter(list[Choice])
 DECIDED = "ma_don khach so_tien ket_luan viec_can_lam dong_tien nguoi_duyet luc ghi_chu".split()
 UNCLAIMED = "ma_dong ngay so_tien noi_dung".split()
@@ -100,8 +101,17 @@ def build_app(ledger: Ledger, hosts: tuple[str, ...] = ("127.0.0.1", "localhost"
         for ref, c in book.cases.items()
     }
 
-    def row(ref: str, decision) -> dict:
-        case = book.cases[ref]
+    def decided() -> tuple[dict[str, Decision], dict[str, Decision]]:
+        """Quyết định còn hiệu lực, và quyết định phải duyệt lại vì số liệu gốc đã đổi."""
+        good, changed = {}, {}
+        for ref, decision in ledger.decisions().items():
+            (changed if ledger.stale(decision) else good)[ref] = decision
+        return good, changed
+
+    def row(ref: str, decision: Decision | None) -> dict:
+        case = book.cases.get(ref)
+        if case is None:  # duyệt xong thì dữ liệu đổi, nay đơn không còn lệch hoặc không còn nữa
+            return {"ref": ref, "label": decision.label, "gone": True, "decision": asdict(decision)}
         return {
             **asdict(proposals[ref]),
             "customer": case.order.customer if case.order else "",
@@ -110,6 +120,7 @@ def build_app(ledger: Ledger, hosts: tuple[str, ...] = ("127.0.0.1", "localhost"
             "by_model": by_model(ref),
             "digest": ledger.digest(ref),
             "decision": decision and asdict(decision),
+            "changed": bool(decision) and ledger.stale(decision),
         }
 
     def waiting(decisions: dict) -> dict[str, list[str]]:
@@ -127,20 +138,25 @@ def build_app(ledger: Ledger, hosts: tuple[str, ...] = ("127.0.0.1", "localhost"
         return [Choice(p.ref, p.label, p.bank_id, "", ledger.digest(p.ref)) for p in sure]
 
     def cases(request: Request) -> Response:
-        ask, decisions = request.query_params, ledger.decisions()
+        ask, (good, changed) = request.query_params, decided()
+        decisions = good | changed
         groups, group = waiting(decisions), ask.get("group", "")
-        done = sorted(decisions, key=lambda ref: decisions[ref].at, reverse=True)
-        refs, sure = done if group == "done" else groups.get(group, []), []
+        closed = {
+            DONE: sorted(good, key=lambda ref: good[ref].at, reverse=True),
+            CHANGED: sorted(changed),
+        }
+        refs, sure = closed.get(group) or groups.get(group, []), []
         if find := bank_name(ask.get("q", "")).strip():
             refs = [ref for ref in order if find in search[ref]]
-        elif group != "done":
+        elif group in groups:
             sure = by_rules(refs)
         take = ask.get("take", "")
         shown = min(int(take), SHOWN[1]) if take.isdecimal() else SHOWN[0]
         return Json(
             {
                 "groups": {label: len(found) for label, found in groups.items()},
-                "done": len(done),
+                "done": len(good),
+                "changed": len(changed),
                 "total": len(refs),
                 "rows": [row(ref, decisions.get(ref)) for ref in refs[:shown]],
                 "sure": {
@@ -152,10 +168,11 @@ def build_app(ledger: Ledger, hosts: tuple[str, ...] = ("127.0.0.1", "localhost"
         )
 
     def case(request: Request) -> Response:
-        ref = request.path_params["ref"]
+        ref, decisions = request.path_params["ref"], ledger.decisions()
         if ref not in book.cases:
+            if ref in decisions:
+                return Json(row(ref, decisions[ref]))
             raise HTTPException(404, f"{ref} không phải đơn hay lô đang bị lệch")
-        decisions = ledger.decisions()
         linked = {d.bank_id: d.ref for d in decisions.values() if d.bank_id}
         facts = book.facts(ref)
         for line in facts["possible_bank"]:
@@ -214,19 +231,19 @@ def build_app(ledger: Ledger, hosts: tuple[str, ...] = ("127.0.0.1", "localhost"
         return Json({"total": len(lines), "problems": ledger.verify(), "lines": latest})
 
     def totals(request: Request) -> Response:
-        decisions = ledger.decisions()
+        decisions, _ = decided()
         loose = summary.unclaimed(decisions)
         unclaimed = {"count": len(loose), "amount": sum(b.amount for b in loose)}
         return Json({**summary.report(decisions), "unclaimed": unclaimed})
 
     def unclaimed(request: Request) -> Response:
-        lines = summary.unclaimed(ledger.decisions())
+        lines = summary.unclaimed(decided()[0])
         rows = ((b.line_id, b.booked, b.amount, b.memo) for b in lines)
         return csv_file("tien-vao-chua-ro.csv", UNCLAIMED, rows)
 
     def export(request: Request) -> Response:
         rows = []
-        for d in ledger.decisions().values():
+        for d in decided()[0].values():  # số liệu đã đổi thì phải duyệt lại mới được làm theo
             found = book.cases[d.ref].order
             action = "Không phải lỗi" if d.label == OK else ". ".join(actions_for(d.label))
             customer = found.customer if found else ""

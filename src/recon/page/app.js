@@ -6,6 +6,7 @@ const time = (iso) => new Date(iso).toLocaleString("vi-VN", { dateStyle: "short"
 const bare = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toUpperCase();
 
 const NAMES = {
+  changed: "Cần duyệt lại",
   unknown: "Cần quyết định",
   several: "Nhiều lỗi",
   wrong_ref: "Gắn tiền vào đơn",
@@ -23,7 +24,8 @@ const NAMES = {
 const CHANNELS = { gate_a: "cổng A", gate_b: "cổng B", transfer: "chuyển khoản" };
 const nameOf = (label) => label.split("+").map((kind) => NAMES[kind]).join(", ").toLowerCase();
 const titleOf = (r) =>
-  r.batch ? `Lô tiền ${CHANNELS[r.batch.channel]} ngày ${day(r.batch.payout)}` : r.customer || "Không có đơn hàng";
+  r.gone ? "Không còn trong danh sách lệch"
+    : r.batch ? `Lô tiền ${CHANNELS[r.batch.channel]} ngày ${day(r.batch.payout)}` : r.customer || "Không có đơn hàng";
 // Các dòng của bảng tổng kết không phải là một loại lệch.
 const SUMS = {
   orders: "Đơn ghi đã thanh toán",
@@ -82,6 +84,7 @@ function askName() {
 async function load() {
   const found = await api(`cases?${new URLSearchParams({ group: state.group, q: state.q, take: state.take })}`);
   state.rows = found.rows;
+  if (found.changed) found.groups = { changed: found.changed, ...found.groups };
   const left = Object.values(found.groups).reduce((a, b) => a + b, 0);
   $("progress").textContent = `Đã duyệt ${count(found.done)} trên ${count(found.done + left)} mục lệch`;
   const tab = (key, n, kind) =>
@@ -96,10 +99,11 @@ async function load() {
       }),
     }, h("span", {}, NAMES[key]), h("span", {}, count(n)));
   $("groups").replaceChildren(
-    ...Object.entries(found.groups).map(([key, n]) => tab(key, n, key === "unknown" && n ? "urgent" : "")),
+    ...Object.entries(found.groups).map(([key, n]) => tab(key, n, ["changed", "unknown"].includes(key) && n ? "urgent" : "")),
     tab("done", found.done, "done"),
   );
   drawQueue(found);
+  return found.groups;
 }
 
 function drawQueue({ total, sure }) {
@@ -117,7 +121,7 @@ function drawQueue({ total, sure }) {
         onclick: guard(() => open(r.ref)),
       },
         h("span", {}, titleOf(r)),
-        h("span", { className: "money" }, money(r.amount)),
+        h("span", { className: "money" }, r.gone ? "" : money(r.amount)),
         h("span", {}, r.decision ? `${r.decision.actor} duyệt: ${nameOf(r.decision.label)}` : r.reason))),
     more ? h("button", { type: "button", className: "more", onclick: guard(async () => {
       state.take = rows.length + STEP;
@@ -261,19 +265,21 @@ function drawCase(found) {
   const el = $("case");
   el.replaceChildren(...[
     h("div", {}, h("h2", {}, titleOf(found)), h("p", { className: "soft" }, h("code", {}, found.ref))),
-    chain(found), leftOut(found), shared(found), possible(found),
+    ...(found.gone ? [] : [chain(found), leftOut(found), shared(found), possible(found)]),
     found.decision ? decided(found) : verdict(found),
   ].filter(Boolean));
   el.scrollTop = 0;
 }
 
-function decided({ ref, decision: d }) {
+function decided({ ref, decision: d, gone, changed }) {
   const note = h("textarea", { id: "undo-note" });
-  return h("section", { className: "verdict" },
+  const old = gone || changed;
+  return h("section", { className: old ? "verdict person" : "verdict" },
     h("p", { className: "say" }, `Đã duyệt: ${nameOf(d.label)}${d.bank_id ? ` ${d.bank_id}` : ""}`),
+    old && h("p", {}, `Số liệu đã đổi từ sau lúc duyệt nên quyết định này không còn được tính. ${gone ? "Hãy hủy nó." : "Hãy hủy rồi duyệt lại."}`),
     h("p", { className: "soft" }, `${d.actor}, ${time(d.at)}${d.note ? `. Ghi chú: ${d.note}` : ""}`),
     h("details", {}, h("summary", {}, "Hủy duyệt"), h("label", { className: "note" }, "Lý do hủy", note),
-      h("p", {}, h("button", { type: "button", onclick: guard(() => undo(ref, note.value)) }, "Hủy quyết định này"))));
+      h("p", {}, h("button", { type: "button", onclick: guard(() => undo(ref, note.value, gone)) }, "Hủy quyết định này"))));
 }
 
 function verdict(found) {
@@ -330,10 +336,11 @@ function askGroup({ count: n, amount, seal }) {
   $("group").showModal();
 }
 
-async function undo(ref, note) {
+async function undo(ref, note, gone = false) {
   if (!askName()) return;
   await api("undo", { ref, note });
   toast(`Đã hủy duyệt ${ref}.`);
+  if (gone) return openFirst();
   await load();
   await open(ref);
 }
@@ -380,8 +387,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 guard(async () => {
-  await load();
-  const busy = document.querySelector("#groups .urgent") ? "unknown" : "wrong_ref";
-  state.group = busy;
+  const groups = await load();
+  state.group = ["changed", "unknown"].find((key) => groups[key]) || "wrong_ref";
   await openFirst();
 })();

@@ -99,6 +99,11 @@ class Ledger:
             self.digests[ref] = hashlib.sha256(text.encode()).hexdigest()
         return self.digests[ref]
 
+    def stale(self, decision: Decision) -> bool:
+        """Số liệu gốc đã đổi từ lúc duyệt, ví dụ file dữ liệu được xuất lại."""
+        ref = decision.ref
+        return ref not in self.book.cases or self.digest(ref) != decision.digest
+
     def decisions(self) -> dict[str, Decision]:
         with self.connect() as db:
             return self.load(db)
@@ -194,7 +199,5 @@ class Ledger:
         for ref in sorted(replayed.keys() | decisions.keys()):
             if replayed.get(ref) != decisions.get(ref):
                 problems.append(f"{ref}: sổ không khớp với nhật ký.")
-        for ref, decision in decisions.items():
-            if ref not in self.book.cases or self.digest(ref) != decision.digest:
-                problems.append(f"{ref}: số liệu gốc đã đổi sau khi duyệt.")
-        return problems
+        changed = (ref for ref, decision in decisions.items() if self.stale(decision))
+        return problems + [f"{ref}: số liệu gốc đã đổi sau khi duyệt." for ref in changed]

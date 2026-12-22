@@ -101,7 +101,7 @@ Quyết định của người duyệt nằm trong `data/ledger.db` (SQLite). Y�
 - Mỗi đơn có một quyết định, mỗi dòng tiền chỉ gắn cho một đơn. Ràng buộc nằm ở cơ sở dữ liệu nên hai người bấm cùng lúc cũng chỉ một người thắng.
 - Quyết định và nhật ký được ghi trong cùng một giao dịch. Chương trình chết ở bất kỳ câu lệnh nào thì hoặc có đủ cả hai, hoặc không có gì.
 - Bấm lại hay mạng rớt giữa chừng thì gửi lại đúng yêu cầu cũ, kết quả không đổi.
-- Người duyệt gửi kèm dấu băm của số liệu họ đã xem. Số liệu đổi trong lúc đó thì phải xem lại.
+- Người duyệt gửi kèm dấu băm của số liệu họ đã xem. Số liệu đổi trong lúc đó thì phải xem lại. File dữ liệu được xuất lại sau khi duyệt thì quyết định cũ không được tính nữa mà chuyển sang nhóm "Cần duyệt lại".
 - Chọn khác đề xuất thì phải ghi lý do. Code chỉ cho chọn những kết luận hợp với số liệu.
 - Duyệt nhầm thì hủy rồi duyệt lại. Quyết định cũ vẫn còn trong nhật ký.
 - Nhật ký chỉ ghi thêm, mỗi dòng băm nối với dòng trước. `python -m recon verify` dò cả chuỗi, dựng lại sổ từ nhật ký và so với sổ hiện tại.

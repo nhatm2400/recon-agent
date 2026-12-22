@@ -5,7 +5,7 @@ import pytest
 from starlette.testclient import TestClient
 from test_ledger import make_ledger
 from test_proposals import OTHER_ORDER
-from test_recon import BATCH, GATE, ORDER, PAY, PAYOUT, REF, REFUND
+from test_recon import BATCH, GATE, ORDER, PAID, PAY, PAYOUT, REF, REFUND
 
 from recon.ledger import Ledger
 from recon.match import reconcile
@@ -130,6 +130,30 @@ def test_proposals_based_on_the_model_are_left_out_of_a_group(client):
     assert (found["total"], found["sure"]["count"]) == (1, 0)
     answer = {"actor": "Lan", "group": WRONG_REF, "seal": found["sure"]["seal"]}
     assert client.post("/api/decide-group", json=answer).status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("orders", "bank", "gone"),
+    [
+        ([ORDER], [PAID], True),  # xuất lại sao kê thì đơn khớp sạch
+        ([replace(ORDER, customer="Lê Vy")], [replace(PAID, memo="C AN CK")], False),
+    ],
+)
+def test_a_decision_on_old_data_must_be_made_again(tmp_path, orders, bank, gone):
+    ledger = make_ledger(tmp_path)
+    decide(browser(ledger), pick(browser(ledger)))
+    book = Book(reconcile(orders, [], bank), tmp_path / "names-y.jsonl")
+    client = browser(Ledger(book, tmp_path / "ledger.db"))
+
+    found = client.get("/api/cases", params={"group": "changed"}).json()
+    assert (found["changed"], found["done"], found["rows"][0]["ref"]) == (1, 0, REF)
+    assert client.get(f"/api/cases/{REF}").json()["decision"]["actor"] == "Lan"
+    totals = client.get("/api/summary").json()
+    assert totals["total"] == totals["statement"] == 500_000
+    assert len(client.get("/api/export.csv").text.splitlines()) == 1  # chỉ có dòng tiêu đề
+    assert client.post("/api/undo", json={"actor": "Lan", "ref": REF, "note": "cũ"}).is_success
+    found = client.get("/api/cases", params={"group": "changed"}).json()
+    assert (found["changed"], sum(found["groups"].values())) == (0, 0 if gone else 1)
 
 
 def test_summary_and_money_nobody_claims(tmp_path):
