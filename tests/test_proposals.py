@@ -80,6 +80,12 @@ def test_the_wrong_role_is_questioned_once(tmp_path, memo, wrong, right, asked):
     assert book.propose(REF).label == UNKNOWN
 
 
+def test_the_person_being_addressed_is_not_part_of_the_payment(tmp_path):
+    book = make_book(tmp_path, "An oi, Linh ck tien nhe")
+    read(book, "FT0", "LINH", helper="AN")
+    assert book.propose(REF).label == MISSING_RECORD
+
+
 def test_a_name_that_is_also_a_title_is_not_ruled_out(tmp_path):
     chi = replace(ORDER, customer="Lê Ngọc Chi")
     book = make_book(tmp_path, "tuan ha tra tien ao cho e chi", orders=(chi,))

@@ -224,7 +224,8 @@ class Book:
         if same_person(customer, name):
             return True
         # Khách có mặt trong giao dịch nhưng tiền lại ghi cho người khác, hoặc nội dung chỉ ghi họ.
-        named = any(same_person(customer, other) for other in reading.names)
+        others = [n for n in reading.names if not before("OI", text, n)]  # trừ người được gọi
+        named = any(same_person(customer, other) for other in others)
         ten = bank_name(customer).split()[-1]
         if ten in TITLES:  # "cho e chi": mô hình coi là danh xưng, nhưng có thể là khách tên Chi
             named |= is_clear(text, ten, customer)
