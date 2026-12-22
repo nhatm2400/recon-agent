@@ -41,7 +41,7 @@ KINDS = (
 # Việc cần làm do code quyết định theo loại lệch, mô hình không tự nghĩ ra hành động.
 ACTIONS = {
     FEE_MISMATCH: "Khiếu nại phí với cổng thanh toán",
-    TIMING: "Chờ sao kê kỳ sau",
+    TIMING: "Chờ dữ liệu kỳ sau",
     DUPLICATE: "Tạo yêu cầu hoàn khoản trả thừa",
     REFUND_UNRECORDED: "Cập nhật đơn thành đã hoàn tiền",
     REFUND_MISSING: "Hoàn tiền cho khách",

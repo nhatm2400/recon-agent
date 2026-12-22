@@ -214,13 +214,13 @@ function chain(found) {
   }
   const wrong = settlement.some((s) => s.fee !== s.agreed);
   const second = found.batches.some((b) => b.bad && b.booked) ? "broken" : found.batches.every((b) => b.booked) ? "" : "wait";
-  const links = [settlement.length && sum(settlement, "gross") === expected && !wrong ? "" : "broken"];
+  const links = [settlement.length && sum(settlement, "gross") === expected && !wrong ? "" : late ? "wait" : "broken"];
   const ends = [first, node("Cổng thanh toán", settlement.map((s) => [
     h("p", { className: "sum" }, money(s.gross)),
     h("p", {}, `${s.type === "refund" ? "Hoàn tiền" : "Khách trả"} ngày ${day(s.paid)}`),
     s.fee !== s.agreed ? h("p", { className: "bad" }, `Phí ${money(s.fee)}, hợp đồng ${money(s.agreed)}`)
       : s.fee > 0 && h("p", {}, `Phí ${money(s.fee)}`),
-  ]), past ? "Kỳ này cổng không có giao dịch" : "Cổng không có giao dịch")];
+  ]), late ? "File quyết toán chưa có đến ngày này" : past ? "Kỳ này cổng không có giao dịch" : "Cổng không có giao dịch", late)];
   if (found.batches.length) {
     links.push(second);
     ends.push(node("Ngân hàng, theo lô", found.batches.map((b) => [

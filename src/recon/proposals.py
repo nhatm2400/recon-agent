@@ -323,7 +323,7 @@ class Book:
         if self.waits(ref):
             lines = (b.line_id for b in self.result.possible(case))
             found += [(self.linking(ref, line_id), line_id) for line_id in lines]
-            found.append((absent(case, self.result.cutoff), ""))
+            found.append((absent(case, self.result), ""))
         elif not found:
             found = [(kind, "") for kind in KINDS if kind != WRONG_REF]
         return [*dict.fromkeys(found), (OK, "")]
@@ -404,7 +404,7 @@ class Book:
             return UNKNOWN, "", f"{', '.join(similar)} {which}."
         found = "; ".join(map(self.quote, lines))
         reason = f"Tiền đúng ngày, đúng số đều của người khác: {found}."
-        return absent(case, self.result.cutoff), "", reason
+        return absent(case, self.result), "", reason
 
     def explain(self, case: Case, kind: str, rule: Prediction) -> str:
         """Lý do của luật cho từng lỗi, viết cho người duyệt."""
@@ -446,6 +446,9 @@ class Book:
             return f"Đã hoàn {money(sum(case.refunded))} nhưng không thấy khoản khách trả nào."
         if order.status == "refunded":
             return "Đơn ghi đã hoàn tiền nhưng không thấy khoản khách trả hay khoản hoàn nào."
+        if not case.by_transfer and kind == TIMING:
+            last = self.result.paid_until[order.channel]
+            return f"File quyết toán mới có giao dịch đến {last:%d/%m}, đơn này có thể ở file sau."
         if not case.by_transfer:
             return "Đơn ghi đã thanh toán nhưng cổng không có giao dịch."
         first, last = order.pay_days[0], order.pay_days[-1]

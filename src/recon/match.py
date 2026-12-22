@@ -67,8 +67,17 @@ class Case:
     @property
     def unpaid(self) -> bool:
         """Đơn ghi khách đã chuyển khoản mà không dòng sao kê nào mang mã đơn."""
-        waiting = self.by_transfer and self.order.status == "paid" and not self.past
-        return waiting and not (self.bank or self.settlement or self.shared)
+        return self.by_transfer and self.untouched
+
+    @property
+    def unsettled(self) -> bool:
+        """Đơn ghi khách đã trả qua cổng mà file quyết toán không có giao dịch nào của đơn."""
+        return not self.by_transfer and self.untouched
+
+    @property
+    def untouched(self) -> bool:
+        paid = self.order is not None and self.order.status == "paid" and not self.past
+        return paid and not (self.bank or self.settlement or self.shared)
 
 
 @dataclass
@@ -80,6 +89,16 @@ class Result:
     cutoff: date  # sao kê có đến hết ngày này
     carried: Carried
     known: dict[str, Case]  # mọi đơn và lô tiền, theo mã đã viết liền
+
+    @cached_property
+    def paid_until(self) -> dict[str, date]:
+        """Ngày của giao dịch cuối cùng mà file quyết toán của từng cổng có."""
+        rows = (s for case in self.known.values() if case.is_batch for s in case.settlement)
+        last: dict[str, date] = {}
+        for row in rows:
+            if row.type == "payment":
+                last[row.channel] = max(row.paid, last.get(row.channel, row.paid))
+        return last
 
     @cached_property
     def by_id(self) -> dict[str, BankLine]:

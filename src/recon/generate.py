@@ -278,7 +278,7 @@ class Generator:
             total, payout = sum(s.net for s in found), found[0].payout
             label = labels.get(batch, OK if payout <= self.cutoff else TIMING)
             if label == BATCH_MISMATCH:  # cổng bỏ sót một giao dịch, hoặc tự trừ phí chuyển khoản
-                left_out = self.rng.choice([s.net for s in found if s.net > 0])
+                left_out = self.rng.choice([s.net for s in found if s.net > 0] or [5_500])
                 total -= left_out if self.rng.random() < 0.6 else 5_500
             lines = []
             if label != MISSING_RECORD:
@@ -344,7 +344,8 @@ class Generator:
             elif order.received > 0 and rng.random() < 0.01:
                 back, label = order.received, rng.choice((OK, REFUND_UNRECORDED, REFUND_MISSING))
                 if label != REFUND_UNRECORDED:  # file kỳ này có lại đơn cũ, với trạng thái mới
-                    self.orders.append(replace(order, status="refunded"))
+                    known = order.ref, order.created, order.customer, order.amount, order.channel
+                    self.orders.append(Order(*known, "refunded"))
             else:
                 continue
             day, lines = self.start + timedelta(days=rng.randrange(20)), []
@@ -358,7 +359,9 @@ class Generator:
     def run(self) -> "Generator":
         self.refund_past()
         for order in self.carried.orders:
-            self.pay(order, self.pick(LATE_RATES))
+            # Đơn trả qua cổng mà còn chờ đến kỳ này là do cổng làm mất giao dịch.
+            by_transfer = order.channel == TRANSFER
+            self.pay(order, self.pick(LATE_RATES) if by_transfer else MISSING_RECORD)
         while len(self.orders) < self.n:
             self.add_order()
         for _ in range(self.n // 1000):
@@ -377,6 +380,9 @@ class Generator:
         for i, truth in enumerate(self.truth):
             if truth.ref in waiting and rules[truth.ref].label == UNKNOWN:
                 self.truth[i] = self.answer(truth, waiting[truth.ref], solved)
+            elif truth.label == MISSING_RECORD and rules[truth.ref].label == TIMING:
+                # Kỳ ít đơn: file quyết toán chưa đến ngày của đơn này nên chưa nói được là thiếu.
+                self.truth[i] = replace(truth, label=TIMING)
         # Sao kê thật luôn lẫn giao dịch không liên quan đến đơn hàng.
         for _ in range(self.n // 50):
             day = self.start + timedelta(days=self.rng.randrange(30))

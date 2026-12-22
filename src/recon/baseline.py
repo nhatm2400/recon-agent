@@ -39,10 +39,15 @@ def signed_by(customer: str, memo: str) -> bool:
     return bool(name) and name in text and not FOR_SOMEONE.search(text.replace(name, ""))
 
 
-def absent(case: Case, cutoff: date) -> str:
-    """Kết luận khi không khoản nào là của case này: thiếu tiền, hay sau ngày chốt mới đến hạn."""
-    last = case.settlement[0].payout if case.is_batch else case.order.pay_days[-1]
-    return TIMING if last > cutoff else MISSING_RECORD
+def absent(case: Case, result: Result) -> str:
+    """Kết luận khi không khoản nào là của case này: thiếu tiền, hay kỳ sau mới đến hạn."""
+    if case.is_batch:
+        late = case.settlement[0].payout > result.cutoff
+    elif case.by_transfer:
+        late = case.order.pay_days[-1] > result.cutoff
+    else:  # cổng xuất file theo ngày chuyển tiền thì giao dịch cuối kỳ nằm trong file kỳ sau
+        late = case.order.created >= result.paid_until.get(case.order.channel, date.max)
+    return TIMING if late else MISSING_RECORD
 
 
 def money_kinds(case: Case) -> set[str]:
@@ -72,7 +77,7 @@ def find_payment(case: Case, result: Result) -> Prediction:
         kinds = {WRONG_REF} if found[0].amount == order.amount else {WRONG_REF, AMOUNT_MISMATCH}
         return Prediction(case.ref, label_of(kinds), found[0].line_id)
     # Có tiền đúng số, đúng ngày nhưng không rõ của ai: luật không được đoán.
-    return Prediction(case.ref, UNKNOWN if lines or found else absent(case, result.cutoff))
+    return Prediction(case.ref, UNKNOWN if lines or found else absent(case, result))
 
 
 def classify(case: Case, result: Result) -> Prediction:
@@ -86,7 +91,9 @@ def classify(case: Case, result: Result) -> Prediction:
         lines = result.near(case)
         if len(lines) == 1:
             return Prediction(case.ref, WRONG_REF, lines[0].line_id)
-        return Prediction(case.ref, UNKNOWN if lines else absent(case, result.cutoff))
+        return Prediction(case.ref, UNKNOWN if lines else absent(case, result))
+    if case.unsettled:
+        return Prediction(case.ref, absent(case, result))
     if case.order is None or not case.paid:
         return Prediction(case.ref, MISSING_RECORD)
     return Prediction(case.ref, label_of(money_kinds(case)) or UNKNOWN)
@@ -101,7 +108,7 @@ def by_rules(result: Result) -> list[Prediction]:
         elif p.label == UNKNOWN and case.unpaid:
             # Khoản nào cũng đã có chủ.
             if all(claims[b.line_id] == 1 for b in result.possible(case)):
-                found[i] = Prediction(p.ref, absent(case, result.cutoff))
+                found[i] = Prediction(p.ref, absent(case, result))
     return found
 
 
@@ -122,7 +129,7 @@ def by_names(result: Result) -> list[Prediction]:
             named = given in words and not words & SURNAMES - {ho}
             if line.line_id not in taken and (named or bank_name(holder) == name):
                 ours.append(line.line_id)
-        nobody = absent(case, result.cutoff)
+        nobody = absent(case, result)
         label = WRONG_REF if len(ours) == 1 else UNKNOWN if ours else nobody
         found[case.ref] = Prediction(case.ref, label, ours[0] if len(ours) == 1 else "")
     return list(found.values())

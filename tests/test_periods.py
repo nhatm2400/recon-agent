@@ -10,6 +10,10 @@ from test_proposals import read
 from test_recon import (
     BACK,
     BATCH,
+    D1,
+    D2,
+    D3,
+    D4,
     GATE,
     NOTHING,
     ORDER,
@@ -184,6 +188,34 @@ def test_periods_hand_over_exactly_what_is_waiting(seed, tmp_path):
         assert rows.get("carried", (0, 0)) == (count, amount)
         late = Ledger(book, tmp_path / f"{g.start}.db").waiting()
         amount = -rows[TIMING][1]
+
+
+def test_an_order_past_the_end_of_the_gateway_file_waits_one_period(tmp_path):
+    late, early = (replace(GATE, ref=ref, created=day) for ref, day in (("DHL", D2), ("DHE", D1)))
+    rows = [PAY, replace(PAY, txn_id="GW7", paid=D2, payout=D3, batch_id="LOX", ref="DHX")]
+    ledger = open_ledger(tmp_path, [late, early], rows, [])
+    found = {p.ref: (p.label, p.reason) for p in ledger.book.proposals()}
+    assert found["DHL"][0] == TIMING and "đến 11/11" in found["DHL"][1]
+    assert found["DHE"][0] == MISSING_RECORD
+    assert ledger.waiting().orders == [late]
+    after = replace(PAY, txn_id="GW8", paid=D4, payout=D4, batch_id="LOY", ref="DHY")
+    assert labels([], [after], [], carried=ledger.waiting())["DHL"] == MISSING_RECORD
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_a_gateway_may_export_its_file_by_payout_date(seed, tmp_path):
+    """Giao dịch ngày 30/11 chuyển tiền ngày 1/12 thì nằm trong file tháng 12."""
+    first, second = periods(2000, seed, 2)
+    moved = [s for s in first.settlement if s.payout > first.cutoff]
+    first.settlement = [s for s in first.settlement if s.payout <= first.cutoff]
+    second.settlement += moved
+    book, batches = well_read(first, tmp_path), {s.batch_id for s in moved}
+    expected = {t.ref: t.label for t in first.truth if t.label != OK and t.ref not in batches}
+    expected |= {s.ref: TIMING for s in moved}
+    assert {p.ref: p.label for p in book.proposals()} == expected
+    second.carried = Ledger(book, tmp_path / "x.db").waiting()
+    found = {p.ref: p.label for p in well_read(second, tmp_path).proposals()}
+    assert found == {t.ref: t.label for t in second.truth if t.label != OK}
 
 
 def test_the_last_line_of_the_statement_is_the_cutoff(tmp_path):

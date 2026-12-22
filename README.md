@@ -106,7 +106,7 @@ Luật cộng tổng rồi mới so, nên những chuyện bình thường khôn
 | Mã | Nghĩa |
 |---|---|
 | `fee_mismatch` | Cổng thu phí khác hợp đồng |
-| `timing` | Tiền còn có thể về sau ngày chốt sao kê, kỳ sau sẽ chờ tiếp |
+| `timing` | Tiền còn có thể về sau ngày chốt sao kê, hoặc giao dịch còn có thể nằm trong file quyết toán sau. Kỳ sau sẽ chờ tiếp |
 | `duplicate` | Khách trả thừa một lần cho cùng một đơn |
 | `refund_unrecorded` | Đã hoàn tiền nhưng đơn hàng vẫn ghi đã thanh toán |
 | `refund_missing` | Đơn ghi đã hoàn tiền nhưng chưa hoàn, hoặc hoàn thiếu |
@@ -190,11 +190,12 @@ python -m recon web --data data/2026-12
 
 - `carry` lấy theo quyết định đã duyệt, mục chưa duyệt thì theo đề xuất, rồi ghi ba file `carried_*.csv` vào thư mục của kỳ sau. Duyệt thêm thì chạy lại được.
 - Đơn chuyển khoản được chờ tiếp như một đơn bình thường. Đơn trả qua cổng đã khớp với file quyết toán ở kỳ trước nên chỉ còn chờ lô tiền của nó, không bị báo lệch lần nữa.
+- Có cổng xuất file theo ngày chuyển tiền, nên giao dịch ngày 30/11 nằm trong file tháng 12. Đơn đặt từ ngày của giao dịch cuối trong file trở đi mà chưa thấy giao dịch thì được chờ sang kỳ sau, không bị báo là thiếu. Kỳ sau vẫn không thấy thì mới báo.
 - Bảng tổng kết của kỳ sau có dòng "Kỳ trước chuyển sang", đúng bằng dòng "Tiền về kỳ sau" của kỳ trước.
 - Các đơn khác trong 90 ngày gần nhất cũng được mang sang, kèm số tiền đã thu. Nhờ vậy đơn tháng 11 mà tháng 12 khách mới trả hàng thì khoản hoàn tiền vẫn tìm được đúng đơn.
 - Khoản còn nợ khách, gồm đơn hủy chưa hoàn tiền và phần khách trả thừa, được kiểm lại ở kỳ sau: thấy tiền ra thì xong, chưa thấy thì báo tiếp, dù đơn đã quá 90 ngày. Đã trả bằng cách khác thì chọn "Không phải lỗi" và ghi lý do, kỳ sau sẽ không hỏi lại.
 - Đơn cũ có mặt lại trong file của kỳ này thì chương trình lấy trạng thái mới chứ không cộng hai lần, nên xuất đơn theo ngày cập nhật cũng được. File chỉ toàn đơn cũ thì dừng, vì có lẽ bạn quên thay file.
-- Đã kiểm trên 24 chuỗi bốn tháng liền (480.000 đơn): khoản mang sang, kết luận của từng đơn và bảng tổng kết đều đúng ở mọi tháng, với điều kiện mọi tên đều được đọc đúng.
+- Đã kiểm trên 24 chuỗi bốn tháng liền (480.000 đơn), mỗi chuỗi hai lần: file của cổng xuất theo ngày giao dịch, rồi theo ngày chuyển tiền. Khoản mang sang, kết luận của từng đơn và bảng tổng kết đều đúng ở mọi tháng, với điều kiện mọi tên đều được đọc đúng.
 
 ### Hỏi bằng trợ lý AI
 
