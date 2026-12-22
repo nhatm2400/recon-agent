@@ -69,6 +69,7 @@ def chain(before: str, row: Iterable) -> str:
 class Ledger:
     def __init__(self, book: Book, path: Path):
         self.book, self.path = book, path
+        self.digests: dict[str, str] = {}  # số liệu của một kỳ không đổi khi chương trình đang chạy
         with self.connect() as db:
             db.executescript(SCHEMA)
 
@@ -90,10 +91,13 @@ class Ledger:
 
     def digest(self, ref: str) -> str:
         """Dấu của mọi dòng số liệu liên quan, không phụ thuộc thứ tự dòng trong file."""
-        case = self.book.cases[ref]
-        rows = [case.order, *case.settlement, *case.bank, *case.shared]
-        rows += self.book.result.near(case)
-        return hashlib.sha256("\n".join(sorted(map(repr, rows))).encode()).hexdigest()
+        if ref not in self.digests:
+            case = self.book.cases[ref]
+            rows = [case.order, *case.settlement, *case.bank, *case.shared]
+            rows += self.book.result.near(case)
+            text = "\n".join(sorted(map(repr, rows)))
+            self.digests[ref] = hashlib.sha256(text.encode()).hexdigest()
+        return self.digests[ref]
 
     def decisions(self) -> dict[str, Decision]:
         with self.connect() as db:

@@ -69,6 +69,7 @@ nav button.done { margin-top: 10px; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 #queue .money { font-weight: 600; }
+#queue .more { display: block; margin: 14px auto; }
 .empty { padding: 30px 14px; color: var(--soft); }
 
 #case { padding: 22px clamp(16px, 3vw, 40px) 60px; }
@@ -119,12 +120,19 @@ dialog { width: min(900px, 94vw); max-height: 86vh; border: 0; border-radius: 14
 dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog form { display: flex; justify-content: space-between; align-items: center; }
 dialog > * + * { margin-top: 12px; }
-#health.good { color: var(--green); font-weight: 600; }
+#health.good, #balance.good { color: var(--green); font-weight: 600; }
+a { color: var(--blue); }
+#group { width: min(520px, 94vw); }
+#group form { justify-content: flex-end; gap: 10px; }
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { text-align: left; vertical-align: top; padding: 7px 10px 7px 0; border-top: 1px solid var(--line); }
 th { border: 0; color: var(--soft); font-weight: 600; }
-td:first-child { white-space: nowrap; }
+#audit td:first-child { white-space: nowrap; }
+.sums :is(th, td) { padding-block: 5px; }
+.sums :is(th, td) + :is(th, td) { text-align: right; white-space: nowrap; padding-inline: 14px 0; }
+.sums .total td { font-weight: 700; }
+.sums .total:nth-last-child(2) td { border-top: 2px solid var(--ink); }
 
 @media (max-width: 1080px) {
   html, body { height: auto; }

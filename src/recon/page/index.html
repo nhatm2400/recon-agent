@@ -12,6 +12,7 @@
   <p id="progress" role="status"></p>
   <input id="find" type="search" placeholder="Tìm mã đơn, tên khách, số tiền" aria-label="Tìm đơn">
   <label class="who">Người duyệt <input id="actor" autocomplete="name" maxlength="60"></label>
+  <button id="open-summary" type="button">Tổng kết</button>
   <button id="open-audit" type="button">Nhật ký</button>
   <a class="button" href="/api/export.csv" download>Tải CSV</a>
 </header>
@@ -28,6 +29,21 @@
     <thead><tr><th>Lúc</th><th>Người</th><th>Đơn</th><th>Việc</th></tr></thead>
     <tbody id="lines"></tbody>
   </table></div>
+</dialog>
+<dialog id="summary" aria-labelledby="summary-title">
+  <form method="dialog"><h2 id="summary-title">Từ đơn hàng đến sao kê</h2><button>Đóng</button></form>
+  <p id="balance"></p>
+  <div class="scroll"><table class="sums">
+    <thead><tr><th>Khoản</th><th>Số mục</th><th>Số tiền</th></tr></thead>
+    <tbody id="sums"></tbody>
+  </table></div>
+  <p class="soft">Đề xuất chưa duyệt thì tiền chưa được tính là đã gắn vào đơn.</p>
+  <p id="unclaimed"></p>
+</dialog>
+<dialog id="group" aria-labelledby="group-title">
+  <h2 id="group-title"></h2>
+  <p id="group-note"></p>
+  <form method="dialog"><button value="">Thôi</button><button id="group-yes" class="main" value="yes"></button></form>
 </dialog>
 <script src="/page/app.js" type="module"></script>
 </body>
