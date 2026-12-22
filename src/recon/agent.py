@@ -21,7 +21,8 @@ names là mọi tên người có trong dòng:
 đảo họ ra sau: "LE Q. DAT TRA TIEN AO" là "LE Q. DAT", "yen pham da ck" là "yen pham", \
 "PT THAO gui shop" là "PT THAO".
 - Bỏ danh xưng như anh, chị, em, cô, chú và chữ viết tắt của chúng: "c yen gui" là "yen". \
-Nhưng chữ đó đứng sau họ hoặc tên đệm thì là tên người: "TRAN V. BAC" là "TRAN V. BAC".
+Nhưng chữ đó đứng sau họ, tên đệm hay chữ viết tắt thì là tên người: "TRAN V. BAC" là \
+"TRAN V. BAC", "nq chi" là "nq chi".
 - Bỏ dấu thì nhiều chữ thường trông giống tên người: "dat coc" là đặt cọc, "yen xe" là yên xe, \
 "thao tac" là thao tác, "c yen tien ao" là tiền áo của Yến. Đừng nhầm chúng, tên hàng hóa hay \
 địa danh với tên người.
