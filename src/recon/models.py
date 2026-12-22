@@ -8,9 +8,7 @@ from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
 
-# Kênh thanh toán và phí theo hợp đồng, phần nghìn. Khách chuyển khoản thẳng thì không mất phí.
-TRANSFER = "transfer"
-CHANNELS = {"gate_a": 22, "gate_b": 15, TRANSFER: 0}
+TRANSFER = "transfer"  # khách chuyển khoản thẳng, mọi kênh khác là tên một cổng thanh toán
 PAY_DAYS = 2  # khách chuyển khoản ngay trong ngày đặt, hoặc trễ tối đa chừng này ngày
 # Ngày lễ cổng không chuyển tiền, cập nhật theo từng năm. 24/11 là ngày nghỉ lễ từ năm 2026.
 HOLIDAYS = {date(2026, 11, 24), date(2027, 1, 1)}
@@ -62,10 +60,6 @@ def actions_for(label: str) -> list[str]:
     return [ACTIONS[kind] for kind in label.split("+") if kind in ACTIONS]
 
 
-def contract_fee(amount: int, channel: str) -> int:
-    return (amount * CHANNELS[channel] + 500) // 1000
-
-
 def payout_day(paid: date) -> date:
     """Cổng gộp giao dịch rồi chuyển vào ngày làm việc kế tiếp: cuối tuần dồn vào thứ Hai."""
     day = paid + timedelta(days=1)
@@ -86,7 +80,7 @@ class Order:
     created: date
     customer: str
     amount: int
-    channel: str  # một trong CHANNELS
+    channel: str  # transfer, hoặc tên cổng thanh toán
     status: str  # paid | refunded
 
     @property
@@ -109,6 +103,7 @@ class Settlement:
     fee: int
     net: int
     payout: date  # ngày cổng hẹn chuyển cả lô về ngân hàng
+    agreed: int  # phí theo hợp đồng
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,8 +142,6 @@ _PARSE = {
 }
 _PARSE_FIELD = {
     (Order, "status"): one_of("paid", "refunded"),
-    (Order, "channel"): one_of(*CHANNELS),
-    (Settlement, "channel"): one_of(*(c for c in CHANNELS if c != TRANSFER)),
     (Settlement, "type"): one_of("payment", "refund"),
 }
 
@@ -197,7 +190,8 @@ def read_csv(path: Path, cls: type) -> list:
         reader = csv.reader(f)
         header = next(reader, [])
         if missing := fields.keys() - set(header):
-            raise ValueError(f"{path.name}: thiếu cột {', '.join(sorted(missing))}")
+            names = ", ".join(sorted(missing))
+            raise ValueError(f"{path.name}: thiếu cột {names}. File từ bản cũ thì hãy tạo lại")
         parsers = [_PARSE_FIELD.get((cls, n), _PARSE[field.type]) for n, field in fields.items()]
         plan = list(zip(parsers, map(header.index, fields), strict=True))
         for raw in reader:

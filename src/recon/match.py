@@ -12,9 +12,12 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from functools import cached_property
 
-from .models import TRANSFER, BankLine, Carried, Order, Settlement, contract_fee
+from .models import TRANSFER, BankLine, Carried, Order, Settlement, bank_name
 
-REF = re.compile(r"\b(?:DH|LO)[A-Z0-9]{8}\b")  # mã đơn hoặc mã lô
+RUN = re.compile(r"[\w/-]+")  # mã có thể có gạch nối, như "DH-001" hay "HD/11/001"
+LONG = 8  # mã ngắn hơn thì sai một ký tự là thành mã khác, không được đoán
+SPACED = 5  # mã có dấu, ngắn hơn thì phải viết liền: "A-1" không phải "A 1" trong "size A 1 cai"
+LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
 
 @dataclass(slots=True)
@@ -61,6 +64,7 @@ class Result:
     total: int  # tổng mọi dòng sao kê
     cutoff: date  # sao kê có đến hết ngày này
     carried: Carried
+    known: dict[str, Case]  # mọi đơn và lô tiền, theo mã đã viết liền
 
     @cached_property
     def by_id(self) -> dict[str, BankLine]:
@@ -74,26 +78,39 @@ class Result:
         return found
 
     def near(self, case: Case) -> list[BankLine]:
-        """Các khoản chưa rõ của ai, đúng số tiền và về đúng những ngày khách này có thể trả."""
-        if not case.unpaid:
+        """Các khoản chưa rõ của ai, đúng số tiền và về đúng những ngày mà case này chờ tiền."""
+        if case.unpaid:
+            keys = [(day, case.order.amount) for day in case.order.pay_days]
+        elif case.is_batch and not case.bank:
+            keys = [(case.settlement[0].payout, sum(s.net for s in case.settlement))]
+        else:
             return []
-        keys = ((day, case.order.amount) for day in case.order.pay_days)
         return [line for key in keys for line in self.by_money.get(key, ())]
 
     @cached_property
     def misspelt(self) -> dict[str, list[BankLine]]:
         """Đơn đang chờ tiền, và các dòng ghi mã của nó nhưng chèn dấu hoặc sai một ký tự."""
-        waiting = defaultdict(set)
-        for case in self.cases:
-            if case.unpaid:
-                for form in one_off(case.ref):
-                    waiting[form].add(case.ref)
+        waiting = {squeeze(case.ref): case.ref for case in self.cases if case.unpaid}
+        waiting = {code: ref for code, ref in waiting.items() if len(code) >= LONG}
+        forms = {form for code in waiting for form in one_off(code)}
+        shapes = {(len(code), code[0], code[1]) for code in waiting}
         found = defaultdict(list)
         for line in self.unlinked:
-            forms = {form for code in codes(line.memo) for form in one_off(code)}
-            for ref in {ref for form in forms & waiting.keys() for ref in waiting[form]}:
-                found[ref].append(line)
+            likely = (c for c in codes(line.memo, shapes) if not forms.isdisjoint(one_off(c)))
+            for code in {self.closest(c) for c in likely} & waiting.keys():
+                found[waiting[code]].append(line)
         return found
+
+    def closest(self, code: str) -> str:
+        """Mã duy nhất chỉ khác mã này tối đa một ký tự; rỗng nếu có nhiều mã như vậy.
+
+        Mã đánh số liên tiếp thì sai một ký tự là trùng với đơn khác, nên không đoán được.
+        """
+        if code in self.known:
+            return code
+        forms = (code[:i] + letter + code[i + 1 :] for i in range(len(code)) for letter in LETTERS)
+        found = {form for form in forms if form in self.known}
+        return found.pop() if len(found) == 1 else ""
 
 
 def one_off(code: str) -> list[str]:
@@ -101,12 +118,39 @@ def one_off(code: str) -> list[str]:
     return [f"{code[:i]}?{code[i + 1 :]}" for i in range(len(code))]
 
 
-def codes(memo: str) -> Iterator[str]:
-    """Các đoạn có thể là mã đơn, sau khi bỏ dấu cách và dấu câu."""
-    text = re.sub(r"[^A-Z0-9]", "", memo.upper())
-    for i in range(len(text) - 9):
-        if text[i] == "D" or text[i + 1] == "H":
-            yield text[i : i + 10]
+def codes(memo: str, shapes: set[tuple[int, str, str]]) -> Iterator[str]:
+    """Các đoạn có thể là mã đơn sau khi viết liền. Mỗi dạng mã gồm độ dài và hai chữ đầu."""
+    text = squeeze(memo)
+    for size, first, second in shapes:
+        for i in range(len(text) - size + 1):
+            if text[i] == first or text[i + 1] == second:
+                yield text[i : i + size]
+
+
+def squeeze(text: str) -> str:
+    """Mã viết liền: "dh-001", "DH 001" và "DH001" là một."""
+    if text.isascii() and text.isalnum() and text.isupper():
+        return text
+    return re.sub(r"[^A-Z0-9]", "", bank_name(text))
+
+
+def mentions(memo: str, known: dict[str, Case], sizes: set[int], pieces: int) -> list[Case]:
+    """Các đơn và lô tiền có ghi mã trong nội dung. Mã có dấu gồm nhiều nhất `pieces` khúc."""
+    found = []
+    for run in RUN.findall(memo):
+        words = [run]
+        if not run.isalnum():
+            words = re.split("[/_-]", run)
+            found.append(squeeze(run))
+        found += [squeeze(word) for word in words if len(word) in sizes]
+    if pieces > 1:  # "DH-2041" qua ngân hàng có thể thành "DH 2041"
+        words = re.findall("[A-Z0-9]+", bank_name(memo))
+        for i in range(len(words)):
+            for size in range(2, pieces + 1):
+                code = "".join(words[i : i + size])
+                if len(code) >= SPACED and code in known and not known[code].ref.isalnum():
+                    found.append(code)
+    return [known[code] for code in dict.fromkeys(found) if code in known]
 
 
 def makes_sense(case: Case) -> bool:
@@ -126,7 +170,7 @@ def makes_sense(case: Case) -> bool:
 
 def wrong_fees(case: Case) -> list[Settlement]:
     rows = (s for s in case.settlement if s.type == "payment")
-    return [s for s in rows if s.fee != contract_fee(s.gross, s.channel)]
+    return [s for s in rows if s.fee != s.agreed]
 
 
 def is_clean(case: Case) -> bool:
@@ -158,22 +202,35 @@ def reconcile(
     cutoff: date,
     carried: Carried,
 ) -> Result:
-    groups = {order.ref: Case(order.ref, order) for order in orders}
-    groups |= {order.ref: Case(order.ref, order, carried=True) for order in carried.orders}
-    for row in settlement:
-        for ref, is_batch in ((row.ref, False), (row.batch_id, True)):
-            if ref not in groups:
-                groups[ref] = Case(ref, is_batch=is_batch)
-            groups[ref].settlement.append(row)
-    for row in carried.settlement:  # đã so với đơn ở kỳ trước, nay chỉ còn chờ tiền của cả lô
-        if row.batch_id not in groups:
-            groups[row.batch_id] = Case(row.batch_id, is_batch=True)
-        groups[row.batch_id].carried = True
-        groups[row.batch_id].settlement.append(row)
+    known: dict[str, Case] = {}
 
-    unlinked = []
+    def case_of(ref: str, is_batch: bool) -> Case:
+        if (code := squeeze(ref)) not in known:
+            known[code] = Case(ref, is_batch=is_batch)
+        if known[code].is_batch != is_batch:
+            raise ValueError(f"{ref} vừa là mã đơn vừa là mã lô tiền")
+        return known[code]
+
+    for order in (*orders, *carried.orders):
+        case = case_of(order.ref, False)
+        if case.order:
+            raise ValueError(f"có hai đơn cùng mã {order.ref}")
+        case.order = order
+    for order in carried.orders:
+        case_of(order.ref, False).carried = True
+    for row in settlement:
+        case_of(row.ref, False).settlement.append(row)
+        case_of(row.batch_id, True).settlement.append(row)
+    for row in carried.settlement:  # đã so với đơn ở kỳ trước, nay chỉ còn chờ tiền của cả lô
+        case = case_of(row.batch_id, True)
+        case.carried = True
+        case.settlement.append(row)
+
+    unlinked, sizes = [], set(map(len, known))
+    dashed = (case.ref for case in known.values() if not case.ref.isalnum())
+    pieces = max((len(re.findall(r"[^\W_]+", ref)) for ref in dashed), default=1)
     for line in bank:
-        named = [groups[ref] for ref in dict.fromkeys(REF.findall(line.memo)) if ref in groups]
+        named = mentions(line.memo, known, sizes, pieces)
         parts = shares(line, named)
         for case, part in zip(named, parts or [line] * len(named), strict=True):
             (case.bank if parts else case.shared).append(part)
@@ -181,7 +238,7 @@ def reconcile(
             unlinked.append(line)
 
     split = defaultdict(list)
-    for case in groups.values():
+    for case in known.values():
         split[is_clean(case)].append(case)
     total = sum(line.amount for line in bank)
-    return Result(split[True], split[False], unlinked, total, cutoff, carried)
+    return Result(split[True], split[False], unlinked, total, cutoff, carried, known)

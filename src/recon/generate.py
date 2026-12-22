@@ -31,7 +31,6 @@ from .models import (
     Settlement,
     Truth,
     bank_name,
-    contract_fee,
     label_of,
     payout_day,
     write_csv,
@@ -49,6 +48,7 @@ TEN = tuple(
     "An Anh Bình Chi Dũng Giang Hà Hoa Huy Khoa Linh Mai Nam Phúc Sơn Toàn Trang Tuấn Vy".split()
 )
 SHARES = {"gate_a": 35, "gate_b": 25, TRANSFER: 40}  # phần đơn hàng đi qua từng kênh
+FEES = {"gate_a": 22, "gate_b": 15}  # phí theo hợp đồng với từng cổng, phần nghìn
 LAGS = {0: 80, 1: 15, 2: 5}  # khách chuyển khoản sau ngày đặt mấy ngày
 
 # Những chuyện bình thường nhưng nhìn giống lỗi.
@@ -82,6 +82,10 @@ TRANSFER_RATES = {
 }
 # Đơn cuối kỳ trước mà tiền về ở kỳ này.
 LATE_RATES = {WRONG_REF: 0.2, MISSING_RECORD: 0.1, OK: 0.7}
+
+
+def contract_fee(amount: int, channel: str) -> int:
+    return (amount * FEES[channel] + 500) // 1000
 
 
 class Generator:
@@ -129,7 +133,9 @@ class Generator:
         if key not in self.batches:
             self.batches[key] = self.new_id("LO", 8)
         ids = self.new_id("GW", 10), self.batches[key], order.channel, order.ref
-        self.settlement.append(Settlement(*ids, type_, paid, gross, fee, gross - fee, payout))
+        agreed = contract_fee(gross, order.channel) if type_ == "payment" else 0
+        row = Settlement(*ids, type_, paid, gross, fee, gross - fee, payout, agreed)
+        self.settlement.append(row)
 
     def book(self, booked: date, amount: int, memo: str) -> list[str]:
         """Ghi một dòng sao kê, trả về mã dòng; sau ngày chốt thì sao kê chưa có."""

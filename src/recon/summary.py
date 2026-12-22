@@ -13,14 +13,12 @@ from .models import (
     UNKNOWN,
     WRONG_REF,
     BankLine,
-    contract_fee,
 )
 from .proposals import Book
 
 
 def agreed_fees(case: Case) -> int:
-    rows = (s for s in case.settlement if s.type == "payment")
-    return sum(contract_fee(s.gross, s.channel) for s in rows)
+    return sum(s.agreed for s in case.settlement)
 
 
 def gaps(case: Case, label: str, linked: int = 0) -> dict[str, int]:
