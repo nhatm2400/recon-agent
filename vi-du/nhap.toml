@@ -1,0 +1,48 @@
+# Bên trái là trường chương trình cần, bên phải là tên cột đúng như trong file.
+# Trường nào file không có cột mà giá trị luôn như nhau thì ghi vào fixed.
+
+[orders]
+file = "don-hang.csv"
+ref = "Mã đơn hàng"
+created = "Ngày đặt"
+customer = "Khách hàng"
+amount = "Tổng tiền"
+channel = "Thanh toán qua"
+status = "Trạng thái"
+
+[orders.values]  # chữ trong file nghĩa là gì; "skip" là đơn không cần đối soát
+"Chuyển khoản" = "transfer"
+"Thu hộ" = "skip"
+"Đã thanh toán" = "paid"
+"Đã hoàn tiền" = "refunded"
+"Chờ thanh toán" = "skip"
+
+# Có nhiều cổng thanh toán, mỗi cổng một file, thì viết [[settlement]] rồi lặp lại cả phần này.
+[settlement]
+file = "quyet-toan.csv"
+fixed = { channel = "Ví A" }
+txn_id = "Mã giao dịch"
+ref = "Mã đơn hàng"
+type = "Loại"  # bỏ được, khi đó số âm là hoàn tiền
+paid = "Thời gian"
+gross = "Số tiền"
+fee = "Phí"
+net = "Thực nhận"  # bỏ được, khi đó tính bằng số tiền trừ phí
+payout = "Ngày chuyển tiền"
+batch_id = "Mã đợt"  # bỏ được, khi đó tìm theo đúng ngày và đúng số tiền
+
+[settlement.values]
+"Thanh toán" = "payment"
+"Hoàn tiền" = "refund"
+
+[fees]  # phí theo hợp đồng với từng cổng: phần trăm, và số tiền cố định mỗi giao dịch nếu có
+"Ví A" = { percent = 1.5, fixed = 0 }
+
+[bank]
+file = "sao-ke.csv"
+line_id = "Số tham chiếu"  # bỏ được
+booked = "Ngày giao dịch"
+amount_out = "Ghi nợ"  # file chỉ có một cột số tiền âm, dương thì ghép cột đó với amount
+amount_in = "Ghi có"
+balance = "Số dư"  # bỏ được, có thì chương trình kiểm được file có thiếu dòng nào không
+memo = "Nội dung"
