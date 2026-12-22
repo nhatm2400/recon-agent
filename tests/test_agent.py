@@ -113,21 +113,37 @@ def test_labels_must_fit_the_numbers(tmp_path):
     assert refunded.check(REF, "refund_unrecorded", "lý do", {}) == ""
 
 
-def test_one_bank_line_cannot_be_given_to_two_orders(tmp_path):
-    other = "DHZZZZZZZZ"
-    orders = (ORDER, replace(ORDER, ref=other))
-    settlement = (PAY, replace(PAY, txn_id="GW2", ref=other))
-    book = make_book(tmp_path, orders, settlement)
+def test_payment_that_fits_two_customers_needs_a_person(tmp_path):
+    other = replace(ORDER, ref="DHZZZZZZZZ", customer="Trần Thị An")
+    settlement = (PAY, replace(PAY, txn_id="GW2", ref=other.ref))
+    book = make_book(tmp_path, (ORDER, other), settlement)
+    for ref in (REF, other.ref):  # đơn chạy trước cũng không được nhận
+        with pytest.raises(ValueError, match="kết luận phải là unknown"):
+            book.check(ref, WRONG_REF, "lý do", {"FT5": "AN"})
+        assert book.check(ref, UNKNOWN, "lý do", {"FT5": "AN"}) == ""
+
+
+def test_unknown_is_not_a_way_around_the_names(tmp_path):
+    book = make_book(tmp_path)
+    with pytest.raises(ValueError, match="kết luận phải là wrong_ref"):
+        book.check(REF, UNKNOWN, "lý do", {"FT5": "AN"})
+    assert book.check(REF, UNKNOWN, "lý do", {}) == ""
+
+
+def test_saved_proposals_are_remembered(tmp_path):
+    book = make_book(tmp_path)
     book.add(REF, WRONG_REF, "lý do", {"FT5": "AN"})
-    with pytest.raises(ValueError, match="kết luận phải là unknown"):
-        book.add(other, WRONG_REF, "lý do", {"FT5": "AN"})
     with pytest.raises(ValueError, match="đã có đề xuất"):
         book.add(REF, UNKNOWN, "lý do", {})
-    # Mở lại từ file thì vẫn nhớ.
-    again = make_book(tmp_path, orders, settlement)
+    again = make_book(tmp_path)
     assert (again.saved, again.claimed) == (book.saved, {"FT5": REF})
     with pytest.raises(ValueError, match="bộ dữ liệu khác"):
         make_book(tmp_path, orders=(), settlement=())
+    # Dòng đã đề xuất cho đơn khác thì không nhận lại được.
+    fresh = make_book(tmp_path / "x")
+    fresh.claimed = {"FT5": "DHZZZZZZZZ"}
+    with pytest.raises(ValueError, match="kết luận phải là unknown"):
+        fresh.check(REF, WRONG_REF, "lý do", {"FT5": "AN"})
 
 
 def test_two_lines_of_the_same_customer_need_a_person(tmp_path):
@@ -169,7 +185,7 @@ def test_names_must_be_copied_in_full_for_every_line(tmp_path):
     book = make_book(tmp_path, bank=(stranger,))
     for payers, message in (
         ({}, "đúng các dòng: FT5"),
-        ({"FT5": "AN"}, "chép thiếu họ"),
+        ({"FT5": "AN"}, "chép thiếu chữ"),
         ({"FT5": "OANG"}, "không có trong nội dung"),
         ({"FT5": "HOANG T. AN"}, "kết luận phải là missing_record"),
         ({"FT5": ""}, "kết luận phải là missing_record"),
@@ -178,8 +194,12 @@ def test_names_must_be_copied_in_full_for_every_line(tmp_path):
             book.check(REF, WRONG_REF, "lý do", payers)
     # Họ đứng sau tên gọi cũng không được bỏ.
     book = make_book(tmp_path, bank=(replace(OURS, memo="AN HOANG TT DON HANG"),))
-    with pytest.raises(ValueError, match="chép thiếu họ"):
+    with pytest.raises(ValueError, match="chép thiếu chữ"):
         book.check(REF, WRONG_REF, "lý do", {"FT5": "AN"})
+    # "AN NGUYEN" mà chép là "NGUYEN" thì sẽ báo nhầm là tiền chưa về cho khách tên An.
+    book = make_book(tmp_path, bank=(replace(OURS, memo="AN NGUYEN TT DON HANG"),))
+    with pytest.raises(ValueError, match="chép thiếu chữ"):
+        book.check(REF, MISSING_RECORD, "lý do", {"FT5": "NGUYEN"})
 
 
 def test_agent_cannot_see_a_line_the_rules_already_linked(tmp_path):

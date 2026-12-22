@@ -2,7 +2,7 @@
 
 Đối soát ba nguồn: đơn hàng, file quyết toán của cổng thanh toán và sao kê ngân hàng. Luật cố định khớp phần rõ ràng. Phần lệch do agent điều tra và đề xuất cách xử lý; chỉ khi con người duyệt thì hệ thống mới ghi sổ.
 
-**Trạng thái:** đã có agent và đo hai lần, chưa đạt mục tiêu. Cách làm mới (mô hình đọc tên, code so tên) chưa đo với mô hình thật. Chưa có bước duyệt, chưa ghi sổ.
+**Trạng thái:** đã có agent và đo ba lần. Lần 3 không gắn nhầm khoản nào nhưng nhóm khó mới đúng 90,3%. Bản sửa sau lần 3 chưa đo với mô hình thật. Chưa có bước duyệt, chưa ghi sổ.
 
 | Bước | Nội dung | Trạng thái |
 |---|---|---|
@@ -65,6 +65,8 @@ case luật không giải được
 - Mô hình chỉ đọc: chép tên người trong từng dòng sao kê tìm được. Code so tên đó với tên khách và quyết định dòng nào là tiền của khách. Kết luận trái với kết quả so tên thì bị trả lại.
 - Tên chép ra phải có thật trong nội dung chuyển khoản. Bỏ mất họ hoặc chữ viết tắt đứng cạnh thì phải chép lại, để `PHUC HOANG` không bị đọc thành `PHUC`.
 - So tên: tên gọi phải trùng, các chữ còn lại phải nằm trong tên khách, chữ viết tắt phải khớp. Hai dòng cùng của khách thì chuyển người xử lý.
+- Hai đơn cùng nhận được một khoản tiền (`C TRANG`, hai khách cùng tên Trang) thì cả hai chuyển người xử lý, thay vì để đơn chạy trước được nhận.
+- Đã chép tên thì phải theo kết quả so tên, kể cả khi mô hình muốn chọn `unknown`.
 - Agent không lấy được dòng tiền mà luật đã gắn cho đơn khác.
 - Việc cần làm (gắn tiền, tra soát, hoàn khoản thừa...) do code chọn theo loại lệch, mô hình không tự nghĩ ra.
 - Sau 6 lượt chưa kết luận được thì case chuyển cho người xử lý.
@@ -93,12 +95,16 @@ Mục tiêu: đúng từ 95% nhóm khó và không gắn nhầm khoản nào.
 | 1 | gemini-3.5-flash-lite | 7 | 27/41 (65,9%) | 14 |
 | 2 | gemini-3.5-flash-lite | 11 | 39/45 (86,7%) | 4 |
 | 2 | gemini-3.5-flash-lite | 12 | 34/41 (82,9%) | 3 |
+| 3 | gemini-3.5-flash-lite | 13 | 34/40 (85,0%) | 0 |
+| 3 | gemini-3.5-flash-lite | 14 | 31/32 (96,9%) | 0 |
 
 Ở lần 1, cả 14 lần gắn nhầm đều là tiền của người lạ. Nhiều lần agent ghi rõ trong lý do rằng tên không khớp mà vẫn chọn `wrong_ref`, vì prompt định nghĩa nhãn này là "nội dung sai hoặc thiếu mã đơn", không nói tiền phải là của chính khách đó. Đã sửa định nghĩa và bắt agent nêu bằng chứng trước.
 
 Ở lần 2, agent tự đánh giá khoản tiền có phải của khách không, và đánh giá sai cả hai chiều: nhận tiền của `HOANG T. PHUC` cho khách Vũ Thị Phúc, nhưng lại từ chối `C HA` của khách tên Hà. Trên cùng hai seed này, một luật so tên gọi và họ đúng 77/86 và không gắn nhầm khoản nào, tức là tốt hơn agent (73/86, gắn nhầm 7). Vì vậy việc so tên được chuyển sang code.
 
-Seed nào đã dùng để tìm lỗi thì không dùng để đo nữa. Lần sau đo trên seed 13 và 14.
+Ở lần 3, agent đúng 65/72 và không gắn nhầm; luật so tên trên cùng dữ liệu đúng 63/72 và gắn nhầm 1. Cả 7 đơn chưa giải được đều có từ hai dòng tiền trở lên: mô hình chép tên đúng nhưng chọn `unknown` quá sớm. Đã sửa để code không nhận `unknown` khi tên đã đủ rõ. Tính lại bằng chính các tên mô hình đã chép ở lần 3 thì đúng 70/72, gắn nhầm 0; đây là số tính lại, chưa phải số đo mới. Hai đơn còn lại là hai khách cùng tên Trang và một khoản tiền chỉ ghi `C TRANG`.
+
+Seed nào đã dùng để tìm lỗi thì không dùng để đo nữa. Lần sau đo trên seed 15 và 16.
 
 ## Giới hạn
 

@@ -72,11 +72,13 @@ def same_person(customer: str, payer: str) -> bool:
 
 
 class ProposalBook:
-    def __init__(self, result: Result, path: Path, linked: frozenset[str] = frozenset()):
-        """linked: các dòng sao kê luật đã gắn cho đơn khác, agent không thấy và không dùng được."""
+    def __init__(self, result: Result, path: Path, linked: dict[str, str] | None = None):
+        """linked: dòng sao kê luật đã gắn cho đơn nào. Agent không thấy và không dùng được."""
+        linked = linked or {}
         self.result = result
         self.cases = {c.ref: c for c in result.cases}
         self.unlinked = {b.line_id: b for b in result.unlinked if b.line_id not in linked}
+        self.settled = set(linked.values())  # đơn luật đã tìm được tiền
         self.path = path
         self.saved: dict[str, Proposal] = {}
         self.claimed: dict[str, str] = {}  # dòng sao kê đã được đề xuất cho đơn nào
@@ -116,13 +118,24 @@ class ProposalBook:
                 raise ValueError(f"tên {payer!r} không có trong nội dung của {line_id}")
             before, after = memo[: found.start()].split(), memo[found.end() :].split()
             beside = {*before[-1:], *after[:1]}
-            if beside & SURNAMES or re.fullmatch(r"[A-Z]\.", "".join(before[-1:])):
-                raise ValueError(f"tên {payer!r} ở {line_id} chép thiếu họ hoặc tên đệm")
+            given = bank_name(case.order.customer).split()[-1]  # "CHI LE": Chi là tên hay là chị?
+            if beside & {*SURNAMES, given} or re.fullmatch(r"[A-Z]\.", "".join(before[-1:])):
+                raise ValueError(f"tên {payer!r} ở {line_id} chép thiếu chữ đứng cạnh")
         return [
             i
             for i, line in lines.items()
             if looks_like(case.ref, line.memo) or same_person(case.order.customer, payers[i])
         ]
+
+    def contested(self, case: Case, line_id: str, payer: str) -> bool:
+        """Đơn khác cũng nhận được dòng này. Không xét thì đơn nào chạy trước sẽ được tiền."""
+        return line_id in self.claimed or any(
+            other.ref not in {case.ref, *self.settled}
+            and is_due(other)
+            and same_person(other.order.customer, payer)
+            and line_id in {b.line_id for b in self.candidates(other)}
+            for other in self.cases.values()
+        )
 
     def check(self, ref: str, label: str, reason: str, payers: dict[str, str]) -> str:
         """Báo lỗi nếu đề xuất không đứng vững; trả về dòng sao kê được gắn, nếu có."""
@@ -137,19 +150,21 @@ class ProposalBook:
         case = self.cases[ref]
         if not fits(case, label):
             raise ValueError(f"số liệu của {ref} không khớp với kết luận {label}")
-        if label == UNKNOWN or not is_due(case):
+        # Không đọc được tên nào thì luôn được chuyển cho người; đã đọc tên thì phải theo tên.
+        if not is_due(case) or (label == UNKNOWN and not payers):
             return ""
         owned = self.owned(case, payers)
         if not owned:
             expected = MISSING_RECORD
-        elif len(owned) == 1 and owned[0] not in self.claimed:
+        elif len(owned) == 1 and not self.contested(case, owned[0], payers[owned[0]]):
             expected = WRONG_REF
         else:
             expected = UNKNOWN
         if label != expected:
             raise ValueError(
                 f"theo tên đã chép, các dòng của khách {case.order.customer} là: "
-                f"{', '.join(owned) or 'không dòng nào'}, nên kết luận phải là {expected}. "
+                f"{', '.join(owned) or 'không dòng nào'}, nên kết luận phải là {expected}"
+                f"{' vì không chắc tiền là của đơn nào' if expected == UNKNOWN else ''}. "
                 "Nếu chép sai tên thì chép lại"
             )
         return owned[0] if label == WRONG_REF else ""

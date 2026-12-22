@@ -42,9 +42,9 @@ def proposals_path(data: Path, scope: str) -> Path:
 def load_book(data: Path, scope: str) -> ProposalBook:
     files = (("orders", Order), ("settlement", Settlement), ("bank", BankLine))
     result = reconcile(*(read_csv(data / f"{f}.csv", c) for f, c in files))
-    linked = frozenset()
+    linked = {}
     if scope == "unknown":  # luật chạy trước, agent không được lấy dòng tiền luật đã gắn
-        linked = frozenset(p.bank_id for p in by_rules(result) if p.bank_id)
+        linked = {p.bank_id: p.ref for p in by_rules(result) if p.bank_id}
     return ProposalBook(result, proposals_path(data, scope), linked)
 
 
