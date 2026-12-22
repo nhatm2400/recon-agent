@@ -5,6 +5,8 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
+import uvicorn
+
 from .agent import read_names
 from .baseline import Prediction, by_names, by_rules
 from .gemini import Gemini, LLMError
@@ -14,6 +16,7 @@ from .models import Truth, read_csv
 from .proposals import Book
 from .score import is_right, report, score
 from .server import load_book
+from .web import build_app
 
 
 def run(data: Path, errors: bool = False) -> None:
@@ -65,6 +68,17 @@ def verify(data: Path) -> None:
         print(f"Mã chốt (nên lưu ở nơi khác để đối chiếu): {audit[-1][-1]}")
 
 
+def serve(data: Path, reader: str, port: int) -> None:
+    # Không chỉ định thì dùng kết quả đọc mới nhất.
+    found = max(data.glob("names-*.jsonl"), key=lambda p: p.stat().st_mtime, default=Path("-"))
+    book = load_book(data, reader or found.stem.removeprefix("names-"))
+    if book.unread():
+        print(f"Còn {len(book.unread())} dòng chưa đọc, các đơn liên quan sẽ chờ người quyết định")
+    print(f"Mở http://127.0.0.1:{port} để duyệt, Ctrl+C để dừng")
+    app = build_app(Ledger(book, data / "ledger.db"))
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+
+
 def main() -> None:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8")  # PowerShell mặc định không in được tiếng Việt
@@ -78,7 +92,10 @@ def main() -> None:
     score_.add_argument("--errors", action="store_true", help="in từng case agent làm sai")
     agent = sub.add_parser("agent", help="cho agent đọc dòng tiền chưa rõ (cần GEMINI_API_KEY)")
     check = sub.add_parser("verify", help="kiểm nhật ký duyệt có bị sửa không")
-    for p in (gen, score_, agent, check):
+    web = sub.add_parser("web", help="mở giao diện duyệt trên máy")
+    web.add_argument("--reader", default="", help="dùng kết quả đọc của mô hình nào")
+    web.add_argument("--port", type=int, default=8000)
+    for p in (gen, score_, agent, check, web):
         p.add_argument("--data", type=Path, default=Path("data"))
     args = parser.parse_args()
 
@@ -93,6 +110,8 @@ def main() -> None:
             run(args.data, args.errors)
         elif args.command == "verify":
             verify(args.data)
+        elif args.command == "web":
+            serve(args.data, args.reader, args.port)
         else:
             run_agent(args.data)
     except LLMError as e:

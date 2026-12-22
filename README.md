@@ -2,14 +2,15 @@
 
 Đối soát ba nguồn: đơn hàng, file quyết toán của cổng thanh toán và sao kê ngân hàng. Luật cố định khớp phần rõ ràng. Phần còn lại cần đọc hiểu nội dung chuyển khoản thì giao cho agent. Agent chỉ đề xuất; con người duyệt thì hệ thống mới ghi sổ.
 
-**Trạng thái:** agent đã đo xong: đúng 235/245 case khó trên 25.000 đơn chưa từng dùng để sửa, không gắn nhầm khoản nào (chi tiết ở phần [Kết quả](#kết-quả)). Phần duyệt và ghi sổ đã có, chưa có giao diện.
+**Trạng thái:** agent đã đo xong: đúng 235/245 case khó trên 25.000 đơn chưa từng dùng để sửa, không gắn nhầm khoản nào (chi tiết ở phần [Kết quả](#kết-quả)). Phần duyệt, ghi sổ và giao diện chạy trên máy đã có. Chưa có bản chạy thử công khai.
 
 | Bước | Nội dung | Trạng thái |
 |---|---|---|
 | 1 | Sinh dữ liệu giả có đáp án, khớp bằng luật, bộ chấm điểm | Xong |
 | 2 | Agent đọc nội dung chuyển khoản qua MCP, chỉ có quyền đọc và đề xuất | Xong |
 | 3 | Duyệt, ghi sổ đúng một lần, nhật ký, test gây lỗi | Xong |
-| 4 | Giao diện duyệt, bản chạy thử công khai | Chưa |
+| 4 | Giao diện duyệt chạy trên máy | Xong |
+| 5 | Bản chạy thử công khai | Chưa |
 
 ## Chạy thử
 
@@ -33,6 +34,12 @@ python -m recon run --errors      # chấm lại, in từng case agent làm sai
 ```
 
 Muốn đổi mô hình thì đặt `GEMINI_MODEL`. Mỗi mô hình có file kết quả riêng nên so được nhiều mô hình trên cùng dữ liệu.
+
+Mở giao diện duyệt, có hay không có kết quả của agent đều được:
+
+```powershell
+python -m recon web               # rồi mở http://127.0.0.1:8000
+```
 
 ## Các loại lệch
 
@@ -86,6 +93,14 @@ Quyết định của người duyệt nằm trong `data/ledger.db` (SQLite). Y�
 - Nhật ký chỉ ghi thêm, mỗi dòng băm nối với dòng trước. `python -m recon verify` dò cả chuỗi, dựng lại sổ từ nhật ký và so với sổ hiện tại.
 
 `tests/test_ledger.py` gây các lỗi này thật: giết tiến trình ở từng câu lệnh ghi, 24 người cùng duyệt một đơn, sửa trộm từng bảng.
+
+## Giao diện duyệt
+
+`python -m recon web` mở một trang chạy trên máy. Mỗi đơn lệch được vẽ thành một chuỗi: đơn hàng, cổng thanh toán, ngân hàng. Chỗ nào số liệu không khớp thì chuỗi đứt ở đó. Bên dưới là các dòng tiền có thể thuộc về đơn, tên mô hình đọc được trong nội dung, đề xuất và lý do.
+
+- Đề xuất do luật đưa ra thì duyệt được cả nhóm. Đề xuất dựa vào mô hình thì phải xem từng đơn, và máy chủ cũng chặn chứ không chỉ ẩn nút.
+- Trang chỉ mở cho máy này (`127.0.0.1`), chưa có đăng nhập. Tên người duyệt do họ tự ghi.
+- Nội dung chuyển khoản luôn được hiện dưới dạng chữ, không bao giờ thành HTML. Trang web khác không gửi lệnh duyệt thay được. File CSV tải về không để Excel chạy công thức gài trong tên khách.
 
 ## Dữ liệu và cách chấm
 
@@ -159,6 +174,7 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 - Mỗi giao dịch ứng với một dòng sao kê, và nội dung khách viết được giữ nguyên. Nhiều cổng thật chuyển gộp một khoản cho cả ngày; trường hợp này chưa làm.
 - Tiền luôn về sau một ngày, chưa tính cuối tuần và ngày lễ.
 - Mỗi đơn có tối đa một lỗi. Chưa có đơn vừa lệch phí vừa sai mã.
+- Giao diện chưa có đăng nhập nên chỉ dùng cho một người trên một máy.
 - Người có toàn quyền trên file `ledger.db` vẫn viết lại được cả chuỗi nhật ký. Muốn phát hiện thì phải lưu mã chốt mà `verify` in ra ở một nơi khác.
 - Các loại lệch dựng theo cách đối soát phổ biến, chưa kiểm với kế toán thật.
 
@@ -173,6 +189,7 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 | `src/recon/baseline.py` | Phân loại case bằng luật; luật so tên để làm đối thủ của agent |
 | `src/recon/proposals.py` | Kiểm tên mô hình chép ra, so tên và ra đề xuất |
 | `src/recon/ledger.py` | Sổ duyệt và nhật ký |
+| `src/recon/web.py`, `src/recon/page/` | Giao diện duyệt |
 | `src/recon/server.py` | MCP server cho agent |
 | `src/recon/agent.py` | Vòng lặp của agent và prompt |
 | `src/recon/gemini.py` | Gọi Gemini qua REST |
