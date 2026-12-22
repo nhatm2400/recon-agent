@@ -154,6 +154,9 @@ class Book:
                     if line.line_id not in taken:
                         self.waiting[line.line_id].append(case)
                         self.lines[line.line_id] = split_memo(line.memo)
+        self.same: dict[str, list[str]] = defaultdict(list)  # các dòng có nội dung giống hệt nhau
+        for line_id, (text, _) in self.lines.items():
+            self.same[text].append(line_id)
         self.readings: dict[str, Reading] = {}
         self.doubted: dict[str, str] = {}  # tên đã hỏi lại một lần vì có vẻ thiếu chữ
         if path.exists():  # đọc lại để chạy tiếp được khi bị ngắt giữa chừng
@@ -161,11 +164,11 @@ class Book:
                 reading = Reading.model_validate_json(row)
                 if reading.line_id not in self.lines:
                     raise ValueError(f"{path} thuộc bộ dữ liệu khác, hãy xóa hoặc đổi tên file này")
-                self.readings[reading.line_id] = reading
+                self.remember(reading)
 
     def unread(self) -> dict[str, str]:
-        """Phần cần đọc của từng dòng. Số và tên chủ tài khoản không được đưa cho mô hình."""
-        return {i: text for i, (text, _) in self.lines.items() if i not in self.readings}
+        """Phần cần đọc, mỗi nội dung một dòng. Số và tên chủ tài khoản không đưa cho mô hình."""
+        return {ids[0]: text for text, ids in self.same.items() if ids[0] not in self.readings}
 
     def submit(self, reading: Reading) -> str:
         """Lưu kết quả đọc một dòng, hoặc trả về lý do không nhận."""
@@ -203,7 +206,12 @@ class Book:
     def save(self, reading: Reading) -> None:
         with self.path.open("a", encoding="utf-8") as f:
             f.write(reading.model_dump_json() + "\n")
-        self.readings[reading.line_id] = reading
+        self.remember(reading)
+
+    def remember(self, reading: Reading) -> None:
+        """Dùng kết quả này cho mọi dòng có cùng nội dung, vì mô hình chỉ thấy nội dung."""
+        for line_id in self.same[self.lines[reading.line_id][0]]:
+            self.readings[line_id] = reading
 
     def facts(self, ref: str) -> dict:
         """Số liệu gốc của một đơn hoặc một lô, cùng các khoản tiền có thể là của đơn này."""
@@ -318,13 +326,13 @@ class Book:
         """Lý do của luật cho từng lỗi, viết cho người duyệt."""
         order, paid, back = case.order, sum(case.paid), sum(case.refunded)
         if kind == WRONG_REF:
-            line = next(b for b in self.result.unlinked if b.line_id == rule.bank_id)
+            line = self.result.by_id[rule.bank_id]
             similar = line in self.result.misspelt.get(case.ref, ())
             what = "mã gần giống mã đơn" if similar else "đủ họ tên khách"
             return f"{line.line_id} về ngày {line.booked:%d/%m} và ghi {what}."
         if kind == AMOUNT_MISMATCH:
             if rule.bank_id:
-                paid = next(b.amount for b in self.result.unlinked if b.line_id == rule.bank_id)
+                paid = self.result.by_id[rule.bank_id].amount
             gap = f"{'thiếu' if paid < order.amount else 'thừa'} {money(abs(paid - order.amount))}"
             return f"Khách trả {money(paid)}, đơn hàng là {money(order.amount)}, {gap}."
         if kind == FEE_MISMATCH:

@@ -17,7 +17,7 @@ from .models import TRANSFER, BankLine, Order, Settlement, contract_fee
 REF = re.compile(r"\b(?:DH|LO)[A-Z0-9]{8}\b")  # mã đơn hoặc mã lô
 
 
-@dataclass
+@dataclass(slots=True)
 class Case:
     """Mọi bản ghi của một đơn, hoặc của một lô tiền cổng chuyển về."""
 
@@ -57,6 +57,10 @@ class Result:
     matched: list[Case]
     cases: list[Case]  # cần xem xét
     unlinked: list[BankLine]  # dòng sao kê không ghi mã đơn hay mã lô nào
+
+    @cached_property
+    def by_id(self) -> dict[str, BankLine]:
+        return {line.line_id: line for line in self.unlinked}
 
     @cached_property
     def by_money(self) -> dict[tuple[date, int], list[BankLine]]:
