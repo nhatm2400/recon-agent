@@ -7,6 +7,7 @@
 - **Chính xác:** đúng 389/402 case khó trên 25.000 đơn chưa từng dùng để sửa, không gắn nhầm khoản nào. So tên bằng luật chỉ đúng 268/402 và gắn nhầm 47 khoản ([Kết quả](#kết-quả)).
 - **An toàn:** mô hình không có quyền ghi sổ, và khi đọc không được cho biết tên khách đang chờ tiền. Nhật ký duyệt chỉ ghi thêm, sửa trộm một dòng là bị phát hiện ([Duyệt và ghi sổ](#duyệt-và-ghi-sổ)).
 - **Khối lượng lớn:** đối soát 1.000.000 đơn trong khoảng nửa phút. Phần mô hình đọc cho 25.000 đơn tốn khoảng 0,03 USD.
+- **Nối các tháng:** khoản về trễ, đơn trả hàng và tiền còn nợ khách của tháng trước được theo dõi tiếp ở tháng sau ([Từ kỳ này sang kỳ sau](#từ-kỳ-này-sang-kỳ-sau)).
 - **Dữ liệu của bạn:** đọc được file Excel và CSV xuất từ phần mềm bán hàng, cổng thanh toán và ngân hàng, mới thử với số liệu giả ([Dùng với file của bạn](#dùng-với-file-của-bạn)).
 
 Mọi đơn hàng, tên khách và sao kê trong repo này đều là giả.

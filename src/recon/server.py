@@ -101,7 +101,8 @@ def build_desk(ledger: Ledger) -> MCPServer:
 
     @server.tool()
     def get_case(ref: str) -> dict[str, Any]:
-        """Số liệu của một đơn hoặc một lô tiền bị lệch, và những khoản tiền có thể là của nó."""
+        """Số liệu của một đơn hoặc một lô tiền bị lệch, và những khoản tiền có thể là của nó.
+        Đơn của kỳ trước thì order có thêm received: tiền đã thu đến hết kỳ trước."""
         if ref not in book.cases:
             raise ToolError(f"{ref} không phải đơn hay lô đang bị lệch")
         facts = book.facts(ref)
