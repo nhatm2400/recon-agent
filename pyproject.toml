@@ -2,8 +2,8 @@
 name = "recon-agent"
 version = "0.1.0"
 description = "Đối soát đơn hàng, cổng thanh toán và ngân hàng; agent đề xuất, con người duyệt"
-requires-python = ">=3.10"
-dependencies = []
+requires-python = ">=3.11"
+dependencies = ["mcp>=2.4,<3"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6"]

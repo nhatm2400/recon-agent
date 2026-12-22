@@ -94,10 +94,23 @@ class Generator:
         return self.rng.choice(
             (
                 f"{ho} {dem[0]}. {ten} MUA HANG",
+                f"{ten} {ho} TT DON HANG",
                 f"C {ten} CK TIEN DON HANG",
                 f"NGUOI NHA {ten} CHUYEN HO",
             )
         )
+
+    def stranger_memo(self, customer: str) -> str:
+        """Khoản tiền trùng ngày, trùng số nhưng của người khác."""
+        ho, _, ten = bank_name(customer).split()
+        if self.rng.random() < 0.3:
+            # Trùng tên, khác họ: chỉ nhìn tên gọi thì sẽ gắn nhầm.
+            other = self.rng.choice([h for h in map(bank_name, HO) if h != ho])
+            return f"{other} {self.rng.choice('VTMNQ')}. {ten} MUA HANG"
+        stranger = self.customer()
+        while bank_name(stranger).split()[-1] == ten:
+            stranger = self.customer()
+        return self.vague_memo(stranger)
 
     def add_order(self) -> None:
         rng = self.rng
@@ -126,10 +139,7 @@ class Generator:
         if kind == MISSING_RECORD:
             # Bẫy: cùng ngày có khoản tiền đúng bằng số này nhưng là của người khác.
             if rng.random() < 0.5:
-                other = self.customer()
-                while other.split()[-1] == customer.split()[-1]:
-                    other = self.customer()
-                self.book(pay.payout, pay.net, self.vague_memo(other))
+                self.book(pay.payout, pay.net, self.stranger_memo(customer))
                 hard = True
         else:
             lines.append(self.book(pay.payout, pay.net, memo))

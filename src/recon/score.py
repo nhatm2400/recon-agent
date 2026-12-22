@@ -27,6 +27,13 @@ def score(result: Result, predictions: Iterable[Prediction], truth: list[Truth])
         # Đoán đúng loại mà chỉ sai dòng tiền thì vẫn ghi sổ sai, nên không tính điểm.
         return t.label != WRONG_REF or (guess.bank_id,) == t.bank_ids
 
+    # Lỗi nặng nhất của bước điều tra: đem tiền của người khác gắn vào đơn này.
+    wrong_links = [
+        p.ref
+        for p in guesses.values()
+        if p.label == WRONG_REF and (p.bank_id,) != answers[p.ref].bank_ids
+    ]
+
     errors = [t for t in truth if t.label != OK]
     total, right = Counter(), Counter()
     for t in errors:
@@ -39,6 +46,7 @@ def score(result: Result, predictions: Iterable[Prediction], truth: list[Truth])
         "matched": len(result.matched),
         "false_matches": false_matches,
         "false_alarms": false_alarms,
+        "wrong_links": wrong_links,
         "unknown": unknown,
         "wrong": total["all"] - right["all"] - unknown,
         "groups": {g: (right[g], total[g]) for g in (*KINDS, "easy", "hard", "all")},
@@ -49,7 +57,8 @@ def report(s: dict) -> str:
     lines = [
         f"Đơn hàng: {s['orders']}, tự khớp: {s['matched']}",
         f"Khớp nhầm: {len(s['false_matches'])}, báo động giả: {len(s['false_alarms'])}",
-        f"Case chuyển người xử lý: {s['unknown']}, phân loại sai: {s['wrong']}",
+        f"Case chuyển người xử lý: {s['unknown']}, phân loại sai: {s['wrong']}, "
+        f"trong đó gắn nhầm tiền: {len(s['wrong_links'])}",
         "",
         "| Nhóm | Đúng | Tổng | Tỉ lệ |",
         "|---|---|---|---|",

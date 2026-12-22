@@ -120,6 +120,8 @@ def test_score_catches_bad_results():
     assert score(result, [right], truth)["groups"]["all"] == (1, 1)
     assert score(result, [wrong], truth)["groups"]["all"] == (0, 1)
     assert score(result, [], truth)["wrong"] == 1
+    assert score(result, [right], truth)["wrong_links"] == []
+    assert score(result, [wrong], truth)["wrong_links"] == [REF]
 
 
 def test_same_seed_same_files_and_round_trip(tmp_path):
