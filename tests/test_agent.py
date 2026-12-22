@@ -3,6 +3,7 @@ import io
 import json
 import sys
 import urllib.error
+from http.client import IncompleteRead
 
 import pytest
 from mcp import Client, StdioServerParameters
@@ -139,6 +140,8 @@ def fake_gemini(monkeypatch, *outcomes):
     def urlopen(request, timeout):
         calls.append(request)
         outcome = outcomes[len(calls) - 1]
+        if isinstance(outcome, Exception):
+            raise outcome
         if isinstance(outcome, tuple):
             code, detail = outcome
             raise urllib.error.HTTPError("url", code, "lỗi", {}, io.BytesIO(detail.encode()))
@@ -151,11 +154,12 @@ def fake_gemini(monkeypatch, *outcomes):
     return gemini.Gemini(), calls
 
 
-def test_gemini_retries_when_busy(monkeypatch):
+def test_gemini_retries_when_busy_or_cut_off(monkeypatch):
     good = {"candidates": [{"content": {"role": "model", "parts": []}}], "usageMetadata": {"a": 1}}
-    llm, calls = fake_gemini(monkeypatch, (429, "PerMinute"), (503, ""), good)
+    problems = [(429, "PerMinute"), (503, ""), IncompleteRead(b"{"), ConnectionResetError()]
+    llm, calls = fake_gemini(monkeypatch, *problems, good)
     assert llm("s", [], []) == (good["candidates"][0]["content"], {"a": 1})
-    assert len(calls) == 3
+    assert len(calls) == 5
 
 
 @pytest.mark.parametrize(

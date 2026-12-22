@@ -73,9 +73,16 @@ def cut_short(memo: str, name: str) -> str:
     return missing[0] if all(missing) else ""
 
 
+def before(word: str, memo: str, name: str) -> bool:
+    """Tên này có đứng ngay trước chữ `word` không, ví dụ "SON nho", "Hoa oi"."""
+    return any(re.match(rf"\s+{word}\b", m.string[m.end() :]) for m in spots(memo, name))
+
+
 def is_clear(memo: str, name: str, customer: str) -> bool:
     """Dòng này có đủ rõ để nói là tiền của khách này hay của người khác không."""
     text, ours = bank_name(memo), bank_name(customer).split()
+    if before("OI", memo, name):
+        return False  # gọi người nhận tiền thì không phải khách
     if ours and ours[0] != "VO" and re.search(rf"\bVO {ours[-1]}\b", text):
         return False  # "vo Trang": vợ của Trang hay người tên Võ Trang?
     if name in TITLES:  # "chi ck tien": chị nào đó hay khách tên Chi?
@@ -175,6 +182,11 @@ class Book:
         """Câu hỏi lại khi kết quả đọc có vẻ sót; rỗng nếu không có gì đáng ngờ."""
         if names and not payee:
             return f"có tên {', '.join(names)} mà chưa có payee, khoản này trả cho ai?"
+        for name in names:
+            if name != payee and before("NHO", text, name):
+                return f"'{name} nho' là {name} nhờ chuyển giúp, có phải khoản này trả cho {name}?"
+        if payee and before("OI", text, payee):
+            return f"'{payee} oi' là gọi người nhận tiền, có phải người khác mới là khách?"
         if payee and (missing := cut_short(text, payee)):
             return f"chữ '{missing}' đứng cạnh '{payee}' có thuộc tên người này không?"
         return ""
@@ -213,6 +225,9 @@ class Book:
             return True
         # Khách có mặt trong giao dịch nhưng tiền lại ghi cho người khác, hoặc nội dung chỉ ghi họ.
         named = any(same_person(customer, other) for other in reading.names)
+        ten = bank_name(customer).split()[-1]
+        if ten in TITLES:  # "cho e chi": mô hình coi là danh xưng, nhưng có thể là khách tên Chi
+            named |= is_clear(text, ten, customer)
         return None if ours or named or name in bank_name(customer).split() else False
 
     def quote(self, line_id: str) -> str:

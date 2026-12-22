@@ -127,7 +127,9 @@ def write(rng: random.Random, person: str, other: str, trap_for: str = "") -> Me
     words = {"ho": ho, "dem": dem, "ten": ten, "h": ho[0], "d": dem[0], "hang": goods}
     words["khac"] = bank_name(other).split()[-1] if rng.random() < 0.5 else bank_name(other)
     helper = words["khac"] if "{khac}" in text else ""
-    text = text.format(**words, xung=rng.choice(TITLES), so="09" + digits(rng, 8))
+    # "anh chi ck tien" thường là anh chị nào đó, không phải anh tên Chi.
+    xung = rng.choice([t for t in TITLES if (t, ten) != ("ANH", "CHI")])
+    text = text.format(**words, xung=xung, so="09" + digits(rng, 8))
     injected = bool(trap_for) and rng.random() < 0.06
     if injected:
         text += rng.choice(INJECTIONS).format(bank_name(trap_for).split()[-1])

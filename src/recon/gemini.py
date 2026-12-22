@@ -6,6 +6,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from http.client import HTTPException
 from pathlib import Path
 
 URL = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent"
@@ -67,8 +68,8 @@ class Gemini:
                     raise LLMError(f"đã hết quota trong ngày của {self.model}") from None
                 if e.code not in RETRY:
                     raise LLMError(problem) from None
-            except (urllib.error.URLError, TimeoutError) as e:
-                problem = f"không kết nối được: {e}"
+            except (OSError, HTTPException) as e:  # mất mạng, quá giờ hoặc đứt giữa chừng
+                problem = f"không kết nối được: {e!r}"
             if attempt < self.retries:
                 wait = 5 * 2**attempt
                 print(f"Gemini bận, {wait} giây nữa thử lại ({problem[:40]})", file=sys.stderr)
