@@ -67,9 +67,7 @@ def money_kinds(case: Case) -> set[str]:
 def find_payment(case: Case, result: Result) -> Prediction:
     """Khách ghi hỏng mã đơn: chỉ nhận khi mã gần đúng, hoặc nội dung ghi đủ họ tên khách."""
     order, lines = case.order, result.near(case)
-    similar = result.misspelt.get(case.ref, ())
-    found = [b for b in similar if b.booked in order.pay_days and b.amount > 0]
-    found = found or [b for b in lines if signed_by(order.customer, b.memo)]
+    found = result.similar(case) or [b for b in lines if signed_by(order.customer, b.memo)]
     if len(found) == 1:
         kinds = {WRONG_REF} if found[0].amount == order.amount else {WRONG_REF, AMOUNT_MISMATCH}
         return Prediction(case.ref, label_of(kinds), found[0].line_id)
@@ -101,7 +99,8 @@ def by_rules(result: Result) -> list[Prediction]:
         if claims[p.bank_id] > 1:  # hai đơn cùng nhận một dòng tiền thì không đơn nào được nhận
             found[i] = Prediction(p.ref, UNKNOWN)
         elif p.label == UNKNOWN and case.unpaid:
-            if all(claims[b.line_id] == 1 for b in result.near(case)):  # khoản nào cũng đã có chủ
+            # Khoản nào cũng đã có chủ.
+            if all(claims[b.line_id] == 1 for b in result.possible(case)):
                 found[i] = Prediction(p.ref, absent(case, result.cutoff))
     return found
 

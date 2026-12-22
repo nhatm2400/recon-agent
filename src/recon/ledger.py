@@ -95,7 +95,7 @@ class Ledger:
         if ref not in self.digests:
             case = self.book.cases[ref]
             rows = [case.order, *case.settlement, *case.bank, *case.shared]
-            rows += self.book.result.near(case)
+            rows += self.book.result.possible(case)
             text = "\n".join(sorted(map(repr, rows)))
             self.digests[ref] = hashlib.sha256(text.encode()).hexdigest()
         return self.digests[ref]

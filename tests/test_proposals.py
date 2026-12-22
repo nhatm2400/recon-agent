@@ -272,6 +272,18 @@ def test_payment_that_fits_two_customers_needs_a_person(tmp_path):
     assert found == {REF: MISSING_RECORD, OTHER_ORDER.ref: WRONG_REF}
 
 
+def test_payments_with_a_similar_code_are_shown_whatever_the_amount(tmp_path):
+    half = replace(PAID, amount=250_000, memo="CTT DHABCDEFGK")
+    for i, bank in enumerate(([half], [half, replace(half, line_id="FT2")])):
+        (tmp_path / str(i)).mkdir()
+        book = Book(match([ORDER], [], bank), tmp_path / str(i) / "names-x.jsonl")
+        shown = [line["line_id"] for line in book.facts(REF)["possible_bank"]]
+        assert shown == [line.line_id for line in bank]
+        links = [("amount_mismatch+wrong_ref", line_id) for line_id in shown]
+        assert book.options(REF) == [*links, (MISSING_RECORD, ""), ("ok", "")]
+    assert "FT1, FT2 ghi mã gần giống" in book.propose(REF).reason
+
+
 def test_lines_linked_by_the_rules_are_not_read_again(tmp_path):
     both = {"orders": (ORDER, OTHER_ORDER)}
     book = make_book(tmp_path, "CTT DHZZZZZZZY", "C VY CK", **both)

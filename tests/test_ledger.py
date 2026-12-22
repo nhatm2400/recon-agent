@@ -8,7 +8,7 @@ from dataclasses import replace
 
 import pytest
 from test_proposals import OTHER_ORDER, make_book, read
-from test_recon import BATCH, GATE, ORDER, PAY, PAYOUT, REF, match
+from test_recon import BATCH, GATE, ORDER, PAID, PAY, PAYOUT, REF, match
 
 from recon.ledger import Choice, Ledger, Refused
 from recon.models import DUPLICATE, MISSING_RECORD, OK, WRONG_REF
@@ -207,6 +207,21 @@ def test_any_change_inside_an_approved_batch_is_found(tmp_path):
     assert open_with(rows[::-1]).verify() == []  # đổi thứ tự dòng thì không sao
     moved = [replace(rows[0], fee=12_000, net=488_000), replace(rows[1], fee=10_000, net=490_000)]
     assert "số liệu gốc đã đổi" in open_with([*moved, rows[2]]).verify()[0]
+
+
+def test_a_linked_line_that_changes_is_found(tmp_path):
+    """Dòng ghi gần đúng mã thì được gắn dù khác số tiền, nên sổ cũng phải canh cả dòng đó."""
+    short = replace(PAID, amount=480_000, memo="CTT DHABCDEFGK")
+
+    def open_with(*bank):
+        book = Book(match([ORDER], [], [replace(PAYOUT, memo="LAI"), *bank]), tmp_path / "x")
+        return Ledger(book, tmp_path / "ledger.db")
+
+    ledger = open_with(short)
+    ledger.decide([choose(ledger, label="amount_mismatch+wrong_ref", bank_id="FT1")], "Lan")
+    assert ledger.verify() == []
+    for bank in ([], [replace(short, amount=470_000)]):
+        assert "số liệu gốc đã đổi" in open_with(*bank).verify()[0]
 
 
 def test_source_data_changed_after_approval_is_found(tmp_path):
