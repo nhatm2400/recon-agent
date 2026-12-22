@@ -114,8 +114,12 @@ def write(rng: random.Random, person: str, other: str, trap_for: str = "") -> Me
     ho, dem, ten = bank_name(person).split()
     kind = rng.choices((SELF, FOR_SOMEONE, NAMELESS), (55, 33, 12))[0]
     text, _, shows = rng.choice(kind).partition("|")
-    # "chi ck tien": chị hay tên Chi? Tên trùng danh xưng thì phải có thêm chữ khác mới rõ.
-    while shows == "ten" and ten in TITLES and "{xung}" not in text:
+    # "chi ck tien", "anh le ck": chị hay tên Chi, anh Lê hay Lê ... Anh? Không ai chắc được.
+    while (
+        ten in TITLES
+        and text.startswith("{ten}")
+        or (shows == "ten" and ten in TITLES and "{xung}" not in text)
+    ):
         text, _, shows = rng.choice(kind).partition("|")
     goods = rng.choice((*PLAIN_GOODS, *GOODS.values()))
     if trap_for and rng.random() < 0.5:

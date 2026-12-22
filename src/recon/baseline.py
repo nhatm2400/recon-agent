@@ -38,6 +38,7 @@ def looks_like(ref: str, memo: str) -> bool:
 
 def split_memo(memo: str) -> tuple[str, str]:
     """Tách phần người gửi tự viết và tên chủ tài khoản do ngân hàng tự thêm (rỗng nếu không có)."""
+    memo = re.sub(r" - Ma GD ACSP/ \d+$", "", memo)
     if found := re.match(r"(?:MBVCB\.\d+\.\d+\.)?(.*)\.CT tu \d+ (.+?) toi ", memo):
         return found[1], found[2]
     return memo, ""

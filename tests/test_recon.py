@@ -152,7 +152,8 @@ def perfect(line_id, memo):
         "ho dem ten": [f"{ho}{dem}{ten}", f"{ho} {dem} {ten}"],
     }[memo.shows]
     name = next(f for f in forms if f in bank_name(memo.text))
-    return Reading(line_id=line_id, suspicious=False, helper=memo.helper, name=name)
+    names = [n for n in (memo.helper, name) if n]
+    return Reading(line_id=line_id, names=names, payee=name, suspicious=False)
 
 
 @pytest.mark.parametrize("seed", range(10))

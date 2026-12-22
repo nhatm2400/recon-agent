@@ -57,7 +57,7 @@ Luật giải được khoảng 88% số case lệch. Phần còn lại là khi 
 ```
 dòng tiền chưa rõ của ai
   -> code bỏ mã giao dịch, số và tên chủ tài khoản do ngân hàng thêm vào
-  -> Gemini đọc từng lô 20 dòng qua MCP, chép ra tên khách và người chuyển giúp nếu có
+  -> Gemini đọc từng lô 20 dòng qua MCP, liệt kê mọi tên người rồi chọn tên khách được trả tiền
   -> code kiểm tên chép ra, sai thì trả lại kèm lý do để đọc lại
   -> code so tên với các đơn đang chờ tiền, ra kết luận, lý do và việc cần làm
   -> chờ người duyệt
@@ -69,8 +69,8 @@ dòng tiền chưa rõ của ai
 - Tên phải được chép nguyên văn. Nếu có vẻ thiếu họ hay chữ viết tắt đứng cạnh, như `PHUC HOANG` mà chép là `PHUC`, thì mô hình bị hỏi lại một lần.
 - So tên: tên gọi phải trùng, các chữ còn lại phải nằm trong tên khách hoặc là chữ viết tắt đúng. Tên chủ tài khoản do ngân hàng thêm vào được code dùng để phân biệt hai người trùng tên.
 - Chỉ gắn tiền khi đúng một dòng khớp đúng một khách.
-- Các trường hợp sau luôn chuyển người xử lý: hai khách cùng khớp một dòng; có dòng không ghi tên ai; `CHI ck tien` (chị nào đó hay khách tên Chi?); `vo Khoi ck` (vợ của Khôi hay Võ Khôi?); khách chỉ là người chuyển giúp người khác; đọc 4 lượt vẫn không hợp lệ.
-- Nội dung chuyển khoản do người lạ viết nên chỉ được coi là dữ liệu. Dòng nào có câu tìm cách điều khiển máy đọc thì cũng chuyển người.
+- Các trường hợp sau luôn chuyển người xử lý: hai khách cùng khớp một dòng; có dòng không ghi tên ai; `CHI ck tien` (chị nào đó hay khách tên Chi?); `vo Khoi ck` (vợ của Khôi hay Võ Khôi?); khách có tên trong nội dung nhưng tiền lại trả cho người khác; đọc 4 lượt vẫn không hợp lệ.
+- Nội dung chuyển khoản do người lạ viết nên chỉ được coi là dữ liệu. Dòng nào nói về cách đọc hay về các dòng khác, thay vì nói về khoản tiền của chính nó, thì cũng chuyển người.
 - MCP server không có công cụ ghi sổ và không đọc file đáp án. Nếu mô hình bị lừa, điều tệ nhất xảy ra là một đề xuất sai để người duyệt xem.
 
 ## Dữ liệu và cách chấm

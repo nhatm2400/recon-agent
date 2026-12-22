@@ -20,9 +20,10 @@ def make_book(tmp_path, *memos, orders=(ORDER,), settlement=(PAY,)):
     return Book(reconcile(list(orders), list(settlement), bank), tmp_path / "names-x.jsonl")
 
 
-def read(book, line_id, name, helper="", suspicious=False):
+def read(book, line_id, payee, helper="", suspicious=False):
     """Nộp kết quả đọc một dòng, trả về lý do nếu bị từ chối."""
-    reading = Reading(line_id=line_id, name=name, helper=helper, suspicious=suspicious)
+    names = [name for name in (helper, payee) if name]
+    reading = Reading(line_id=line_id, names=names, payee=payee, suspicious=suspicious)
     return book.submit(reading)
 
 
@@ -88,12 +89,31 @@ def test_account_holder_settles_who_the_name_is(tmp_path, memo, holder, name, la
     assert book.propose(REF).label == label
 
 
-def test_customer_who_only_helped_pay_needs_a_person(tmp_path):
+def test_customer_named_in_another_role_needs_a_person(tmp_path):
     book = make_book(tmp_path, "AN CHUYEN HO C LINH")
     read(book, "FT0", "LINH", helper="AN")
     proposal = book.propose(REF)
     assert proposal.label == UNKNOWN
-    assert "do 'AN' chuyển giúp" in proposal.reason
+    assert "trả cho 'LINH', có nhắc 'AN'" in proposal.reason
+
+
+def test_a_surname_alone_does_not_rule_the_customer_out(tmp_path):
+    book = make_book(tmp_path, "ANH NGUYEN CK")
+    read(book, "FT0", "NGUYEN")
+    assert book.propose(REF).label == UNKNOWN
+
+
+def test_every_name_is_checked_and_the_payee_is_one_of_them(tmp_path):
+    book = make_book(tmp_path, "AN CHUYEN HO C LINH")
+
+    def submit(names, payee):
+        reading = Reading(line_id="FT0", names=names, payee=payee, suspicious=False)
+        return book.submit(reading)
+
+    assert "'LINE_ID:' không có trong nội dung" in submit(["line_id:", "LINH"], "LINH")
+    assert "phải là một trong names" in submit(["LINH"], "AN")
+    assert "khoản này trả cho ai" in submit(["AN", "LINH"], "")
+    assert submit(["AN", "LINH"], "LINH") == ""
 
 
 @pytest.mark.parametrize(
@@ -188,7 +208,7 @@ def test_names_are_remembered_and_belong_to_one_data_set(tmp_path):
     book = make_book(tmp_path, "C AN CK", "HOANG T. AN")
     assert not read(book, "FT0", "an") and read(book, "FT1", "AN")
     again = make_book(tmp_path, "C AN CK", "HOANG T. AN")
-    assert again.readings["FT0"].name == "AN"
+    assert again.readings["FT0"].payee == "AN"
     assert list(again.unread()) == ["FT1"]
     assert read(again, "FT0", "")  # đã đọc rồi thì không sửa được nữa
     with pytest.raises(ValueError, match="bộ dữ liệu khác"):
