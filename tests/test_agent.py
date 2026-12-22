@@ -14,11 +14,14 @@ from recon import gemini
 from recon.agent import MAX_TURNS, declaration, read_names
 from recon.generate import Generator
 from recon.models import UNKNOWN, WRONG_REF
+from recon.proposals import Reading
 from recon.server import build_server
 
 
 def submit(**names):
-    readings = [{"line_id": k, "name": v} for k, v in names.items()]
+    readings = [
+        {"line_id": k, "suspicious": False, "helper": "", "name": v} for k, v in names.items()
+    ]
     call = {"id": "c1", "name": "submit_names", "args": {"readings": readings}}
     return {"role": "model", "parts": [{"functionCall": call}]}
 
@@ -49,9 +52,9 @@ def test_rejected_names_are_asked_again(tmp_path):
     assert (usage.calls, usage.rejected, usage.unreadable) == (2, 1, 0)
     answer, ask = seen[1][-1]["parts"]
     assert answer["functionResponse"]["id"] == "c1"
-    assert "còn thiếu chữ 'T'" in answer["functionResponse"]["response"]["result"]
+    assert "chữ 'T' đứng cạnh" in answer["functionResponse"]["response"]["result"]
     assert "FT0" in ask["text"] and "FT1" not in ask["text"]
-    assert book.names == {"FT0": "HOANG T. AN", "FT1": "VY"}
+    assert {i: r.name for i, r in book.readings.items()} == {"FT0": "HOANG T. AN", "FT1": "VY"}
 
 
 @pytest.mark.parametrize(
@@ -68,7 +71,7 @@ def test_line_that_cannot_be_read_goes_to_a_person(tmp_path, reply):
     book = make_book(tmp_path, "C AN CK")
     usage, _ = drive(book, reply)
     assert (usage.calls, usage.unreadable) == (MAX_TURNS, 1)
-    assert book.names == {"FT0": None}
+    assert book.readings["FT0"].name == ""
     assert book.propose(REF).label == UNKNOWN
 
 
@@ -86,7 +89,8 @@ def test_server_only_offers_reading_and_submitting(tmp_path):
     schema = found["submit_names"]["parameters"]
     assert "$ref" not in json.dumps(schema)  # Gemini không hiểu $ref
     item = schema["properties"]["readings"]["items"]
-    assert (item["type"], item["required"]) == ("object", ["line_id", "name"])
+    assert (item["type"], item["required"][0]) == ("object", "line_id")
+    assert set(item["required"]) == set(item["properties"]) == set(Reading.model_fields)
 
 
 def test_server_runs_as_a_separate_process(tmp_path):
@@ -123,7 +127,7 @@ def test_command_line_from_data_to_score(tmp_path, monkeypatch, capsys):
     assert "Không còn dòng nào" in recon("agent")
     out = recon("run", "--errors")
     assert "## Chỉ luật" in out and "## Luật và agent gia" in out
-    assert "kết luận unknown" in out and "đọc là ''" in out
+    assert "kết luận unknown" in out and "'name': ''" in out
     with pytest.raises(SystemExit, match="đang có kết quả của agent"):
         recon("generate")
 

@@ -24,7 +24,7 @@ def run(data: Path, errors: bool = False) -> None:
         model = path.stem.removeprefix("names-")
         book = load_book(data, model)
         guesses = [Prediction(p.ref, p.label, p.bank_id) for p in book.proposals()]
-        print(f"## Luật và agent {model} (đã đọc {len(book.names)}/{len(book.lines)} dòng)\n")
+        print(f"## Luật và agent {model} (đã đọc {len(book.readings)}/{len(book.lines)} dòng)\n")
         print(f"{report(score(result, guesses, truth))}\n")
         if errors:
             print_errors(book, guesses, truth)
@@ -39,7 +39,8 @@ def print_errors(book: Book, guesses: list[Prediction], truth: list[Truth]) -> N
         print(f"- {guess.ref}, khách {case.order.customer if case.order else 'không có'}:")
         print(f"  đáp án {answer.label} {answer.bank_ids}, kết luận {guess.label} {guess.bank_id}")
         for line in book.result.by_money.get(case.due, []):
-            print(f"  {line.line_id} {line.memo!r} đọc là {book.names.get(line.line_id)!r}")
+            read = book.readings.get(line.line_id)
+            print(f"  {line.line_id} {line.memo!r} đọc là {read and read.model_dump()}")
 
 
 def run_agent(data: Path) -> None:

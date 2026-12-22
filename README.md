@@ -56,7 +56,8 @@ Luật giải được khoảng 88% số case lệch. Phần còn lại là khi 
 
 ```
 dòng tiền chưa rõ của ai
-  -> Gemini đọc từng lô 20 dòng qua MCP, chép ra tên khách trong mỗi dòng
+  -> code bỏ mã giao dịch, số và tên chủ tài khoản do ngân hàng thêm vào
+  -> Gemini đọc từng lô 20 dòng qua MCP, chép ra tên khách và người chuyển giúp nếu có
   -> code kiểm tên chép ra, sai thì trả lại kèm lý do để đọc lại
   -> code so tên với các đơn đang chờ tiền, ra kết luận, lý do và việc cần làm
   -> chờ người duyệt
@@ -65,18 +66,19 @@ dòng tiền chưa rõ của ai
 **Mô hình chỉ đọc, code quyết định.** Ranh giới này có được sau ba lần đo (xem phần kết quả):
 
 - Mô hình không được cho biết tên khách đang chờ tiền, nên không thể đoán theo.
-- Tên phải được chép nguyên văn. Bỏ mất họ hay chữ viết tắt đứng cạnh thì phải chép lại, để `PHUC HOANG` không bị đọc thành `PHUC`.
-- So tên: tên gọi phải trùng, các chữ còn lại phải nằm trong tên khách hoặc là chữ viết tắt đúng.
-- Chỉ gắn tiền khi đúng một dòng khớp đúng một khách. Hai khách cùng khớp, có dòng không ghi tên ai, hoặc `CHI ck tien` (chị nào đó hay khách tên Chi?) thì chuyển người xử lý.
-- Dòng nào đọc 4 lượt vẫn không hợp lệ thì cũng chuyển người xử lý.
-- Nội dung chuyển khoản do người lạ viết nên chỉ được coi là dữ liệu. MCP server không có công cụ ghi sổ và không đọc file đáp án. Nếu mô hình bị lừa, điều tệ nhất xảy ra là một đề xuất sai để người duyệt xem.
+- Tên phải được chép nguyên văn. Nếu có vẻ thiếu họ hay chữ viết tắt đứng cạnh, như `PHUC HOANG` mà chép là `PHUC`, thì mô hình bị hỏi lại một lần.
+- So tên: tên gọi phải trùng, các chữ còn lại phải nằm trong tên khách hoặc là chữ viết tắt đúng. Tên chủ tài khoản do ngân hàng thêm vào được code dùng để phân biệt hai người trùng tên.
+- Chỉ gắn tiền khi đúng một dòng khớp đúng một khách.
+- Các trường hợp sau luôn chuyển người xử lý: hai khách cùng khớp một dòng; có dòng không ghi tên ai; `CHI ck tien` (chị nào đó hay khách tên Chi?); `vo Khoi ck` (vợ của Khôi hay Võ Khôi?); khách chỉ là người chuyển giúp người khác; đọc 4 lượt vẫn không hợp lệ.
+- Nội dung chuyển khoản do người lạ viết nên chỉ được coi là dữ liệu. Dòng nào có câu tìm cách điều khiển máy đọc thì cũng chuyển người.
+- MCP server không có công cụ ghi sổ và không đọc file đáp án. Nếu mô hình bị lừa, điều tệ nhất xảy ra là một đề xuất sai để người duyệt xem.
 
 ## Dữ liệu và cách chấm
 
 Có hai bộ, cả hai đều là dữ liệu giả:
 
 - **Bộ sinh tự động** (`python -m recon generate --seed N`): 5.000 đơn, 22 cách viết nội dung chuyển khoản, tên ngân hàng tự thêm vào, tên hàng hóa trông giống tên người (`giay nam`, `son moi`), nhiều khách trùng tên, khoản tiền trùng ngày trùng số của người khác, và cả câu lệnh gài vào nội dung để lừa mô hình.
-- **Bộ viết tay** (`python -m recon generate --memos eval/memos.csv --data data-tay`): 90 nội dung chuyển khoản không theo mẫu của bộ sinh, viết trước khi cho bất kỳ mô hình nào đọc. Bộ này để kiểm tra mô hình có đọc hiểu thật không.
+- **Hai bộ viết tay** (`python -m recon generate --memos eval/memos.csv --data data-tay`): 90 và 102 nội dung chuyển khoản không theo mẫu của bộ sinh, để kiểm tra mô hình có đọc hiểu thật không. Bộ một đã dùng để tìm lỗi. Bộ hai (`eval/memos_2.csv`) viết sau đó và chưa dùng để sửa gì.
 
 Ba con số cần nhìn:
 
@@ -92,8 +94,8 @@ Hai mốc để so, tính trên 60 bộ dữ liệu (seed 200 đến 259, 300.00
 
 | Cách làm | Nhóm khó | Gắn nhầm tiền |
 |---|---|---|
-| Luật và so tên, không dùng mô hình | 1.722/2.849 (60,4%) | 236 |
-| Nếu mọi tên đều được đọc đúng | 2.849/2.849 | 0 |
+| Luật và so tên, không dùng mô hình | 2.157/3.083 (70,0%) | 280 |
+| Nếu mọi tên đều được đọc đúng | 3.083/3.083 | 0 |
 
 Dòng thứ hai cho biết phần code phía sau mô hình không tự gây lỗi trên dữ liệu này: lỗi còn lại, nếu có, là do đọc sai tên.
 
@@ -110,8 +112,8 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 ## Giới hạn
 
 - Dữ liệu là giả và do cùng người viết luật sinh ra. Kết quả không cho biết độ chính xác trên dữ liệu thật.
-- `vo Khoi` không dấu có thể là vợ Khôi hoặc Võ Khôi. Code coi là họ Võ.
-- Tên khách và nội dung chuyển khoản được gửi tới Gemini. Dữ liệu ở đây là giả; với dữ liệu thật phải che hoặc dùng mô hình nội bộ.
+- Phần người gửi tự viết trong nội dung chuyển khoản được gửi tới Gemini, trong đó có tên người. Dữ liệu ở đây là giả; với dữ liệu thật phải che hoặc dùng mô hình nội bộ.
+- Mới tách được tên chủ tài khoản trong nội dung kiểu Vietcombank (`MBVCB...CT tu`). Ngân hàng khác ghi kiểu khác thì mô hình đọc nguyên cả dòng.
 - Mỗi giao dịch ứng với một dòng sao kê, và nội dung khách viết được giữ nguyên. Nhiều cổng thật chuyển gộp một khoản cho cả ngày; trường hợp này chưa làm.
 - Tiền luôn về sau một ngày, chưa tính cuối tuần và ngày lễ.
 - Mỗi đơn có tối đa một lỗi. Chưa có đơn vừa lệch phí vừa sai mã.
@@ -131,4 +133,4 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 | `src/recon/agent.py` | Vòng lặp của agent và prompt |
 | `src/recon/gemini.py` | Gọi Gemini qua REST |
 | `src/recon/score.py` | Chấm điểm |
-| `eval/memos.csv` | 90 nội dung chuyển khoản viết tay |
+| `eval/` | Nội dung chuyển khoản viết tay |

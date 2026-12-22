@@ -36,9 +36,16 @@ def looks_like(ref: str, memo: str) -> bool:
     return any(sum(a != b for a, b in zip(ref, w, strict=True)) <= 1 for w in windows)
 
 
+def split_memo(memo: str) -> tuple[str, str]:
+    """Tách phần người gửi tự viết và tên chủ tài khoản do ngân hàng tự thêm (rỗng nếu không có)."""
+    if found := re.match(r"(?:MBVCB\.\d+\.\d+\.)?(.*)\.CT tu \d+ (.+?) toi ", memo):
+        return found[1], found[2]
+    return memo, ""
+
+
 def signed_by(customer: str, memo: str) -> bool:
-    """Memo ghi đủ họ tên khách và không có dấu hiệu trả hộ."""
-    name, text = bank_name(customer), bank_name(memo)
+    """Người gửi ghi đủ họ tên khách và không có dấu hiệu trả hộ."""
+    name, text = bank_name(customer), bank_name(split_memo(memo)[0])
     return name in text and not FOR_SOMEONE.search(text.replace(name, ""))
 
 
@@ -52,11 +59,8 @@ def classify(case: Case, result: Result) -> Prediction:
         return Prediction(case.ref, REFUND_UNRECORDED)
     if case.due:
         lines = result.by_money.get(case.due, [])
-        similar = [
-            b
-            for b in lines
-            if looks_like(case.ref, b.memo) or signed_by(case.order.customer, b.memo)
-        ]
+        similar = [b for b in lines if looks_like(case.ref, b.memo)]
+        similar = similar or [b for b in lines if signed_by(case.order.customer, b.memo)]
         if len(similar) == 1:
             return Prediction(case.ref, WRONG_REF, similar[0].line_id)
         # Có tiền đúng số, đúng ngày nhưng không rõ của ai: luật không được đoán.
@@ -82,14 +86,15 @@ def by_names(result: Result) -> list[Prediction]:
     for case in result.cases:
         if found[case.ref].label != UNKNOWN or not case.due:
             continue
-        ho, *_, given = bank_name(case.order.customer).split()
+        name = bank_name(case.order.customer)
+        ho, given = name.split()[0], name.split()[-1]
         ours = []
         for line in result.by_money[case.due]:
-            memo = re.sub(
-                r"\b(CK|CHUYEN) HO\b", "", bank_name(line.memo)
-            )  # chuyển hộ, không phải họ Hồ
-            words = set(re.findall(r"[A-Z]+", memo))
-            if line.line_id not in taken and given in words and not words & SURNAMES - {ho}:
+            text, holder = split_memo(line.memo)
+            text = re.sub(r"\b(CK|CHUYEN) HO\b", "", bank_name(text))  # chuyển hộ, không phải họ Hồ
+            words = set(re.findall(r"[A-Z]+", text))
+            named = given in words and not words & SURNAMES - {ho}
+            if line.line_id not in taken and (named or bank_name(holder) == name):
                 ours.append(line.line_id)
         label = WRONG_REF if len(ours) == 1 else UNKNOWN if ours else MISSING_RECORD
         found[case.ref] = Prediction(case.ref, label, ours[0] if len(ours) == 1 else "")

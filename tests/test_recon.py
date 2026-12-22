@@ -25,7 +25,7 @@ from recon.models import (
     read_csv,
     write_csv,
 )
-from recon.proposals import Book
+from recon.proposals import Book, Reading
 from recon.score import score
 
 REF = "DHABCDEFGH"
@@ -74,6 +74,7 @@ def test_clean_payment_and_recorded_refund_match():
         ([ORDER], [PAY], [replace(BANK, memo="CTT DHABCDEFGK")], WRONG_REF),
         ([ORDER], [PAY], [replace(BANK, memo="CTT DH ABCD.EFGH")], WRONG_REF),
         ([ORDER], [PAY], [replace(BANK, memo="NGUYEN VAN AN CK")], WRONG_REF),
+        ([ORDER], [PAY], [replace(BANK, memo="VY CK.CT tu 99 NGUYEN VAN AN toi 1")], UNKNOWN),
         ([ORDER], [PAY], [replace(BANK, memo="C AN CK TIEN DON HANG")], UNKNOWN),
     ],
 )
@@ -102,6 +103,14 @@ def test_looks_like_allows_one_typo_only():
     assert not looks_like(REF, "CTT DHABCDEFKK X")
 
 
+def test_a_near_miss_reference_beats_a_matching_name():
+    lines = [
+        replace(BANK, memo="CTT DHABCDEFGK"),
+        replace(BANK, line_id="FT2", memo="NGUYEN VAN AN"),
+    ]
+    assert by_rules(reconcile([ORDER], [PAY], lines))[0].bank_id == "FT1"
+
+
 def test_two_orders_never_share_a_payment():
     twin = replace(ORDER, ref="DHABCDEFGJ")
     settlement = [PAY, replace(PAY, txn_id="GW2", ref=twin.ref)]
@@ -123,10 +132,15 @@ def test_memo_fits_only_customers_who_match_the_shown_parts():
     assert memo.fits("Trần Thanh Hoa")
     assert not memo.fits("Trần Minh Hoa")
     assert not Memo("TT DON HANG", "Trần Thị Hoa", "").fits("Trần Thị Hoa")
+    assert Memo("VO HOA CK", "Võ Thị Hoa", "ho ten").unclear("Trần Minh Hoa")
+    known = Memo("HOA CK", "Trần Thị Hoa", "ten", holder="TRAN THI HOA")
+    assert known.fits("Trần Thị Hoa") and not known.fits("Lê Thị Hoa")
+    assert not known.unclear("Lê Thị Hoa")
+    assert Memo("SON CHUYEN HO C HOA", "Trần Thị Hoa", "ten", helper="SON").unclear("Lê Văn Sơn")
 
 
-def perfect_name(memo):
-    """Tên mà người đọc đúng sẽ chép ra."""
+def perfect(line_id, memo):
+    """Kết quả của người đọc đúng."""
     ho, dem, ten = bank_name(memo.person).split()
     forms = {
         "": [""],
@@ -137,7 +151,8 @@ def perfect_name(memo):
         "h d ten": [f"{ho[0]}{dem[0]} {ten}"],
         "ho dem ten": [f"{ho}{dem}{ten}", f"{ho} {dem} {ten}"],
     }[memo.shows]
-    return next(f for f in forms if f in bank_name(memo.text))
+    name = next(f for f in forms if f in bank_name(memo.text))
+    return Reading(line_id=line_id, suspicious=False, helper=memo.helper, name=name)
 
 
 @pytest.mark.parametrize("seed", range(10))
@@ -152,7 +167,7 @@ def test_generated_data_and_answers_agree_with_the_code(seed, tmp_path):
     # Đọc đúng mọi tên thì phải đúng hết: đáp án không đòi hỏi điều dữ liệu không cho biết.
     book = Book(result, tmp_path / "names-x.jsonl")
     memos = {i: memo for lines in g.vague.values() for i, memo in lines.items()}
-    assert book.submit({i: perfect_name(memos[i]) for i in book.lines}) == {}
+    assert not any(book.submit(perfect(i, memos[i])) for i in book.lines)
     s = score(result, [Prediction(p.ref, p.label, p.bank_id) for p in book.proposals()], g.truth)
     assert (s["wrong"], s["needless"]) == (0, 0)
 

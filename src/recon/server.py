@@ -7,18 +7,12 @@ from typing import Any
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from pydantic import BaseModel, Field
 
 from .match import reconcile
 from .models import BankLine, Order, Settlement, read_csv
-from .proposals import Book
+from .proposals import Book, Reading
 
 BATCH = 20
-
-
-class Reading(BaseModel):
-    line_id: str
-    name: str = Field(description="Tên chép nguyên văn từ memo; để trống nếu memo không ghi tên.")
 
 
 def load_book(data: Path, model: str) -> Book:
@@ -51,13 +45,14 @@ def build_server(book: Book) -> MCPServer:
         lines = book.unread()
         return {
             "remaining": len(lines),
-            "lines": [{"line_id": b.line_id, "memo": b.memo} for b in lines[:BATCH]],
+            "lines": [{"line_id": i, "memo": text} for i, text in list(lines.items())[:BATCH]],
         }
 
     @server.tool()
     def submit_names(readings: list[Reading]) -> dict[str, Any]:
         """Nộp tên đã đọc. Tên không hợp lệ bị trả lại kèm lý do để đọc lại."""
-        return {"rejected": book.submit({r.line_id: r.name for r in readings})}
+        answers = {r.line_id: book.submit(r) for r in readings}
+        return {"rejected": {line_id: why for line_id, why in answers.items() if why}}
 
     return server
 

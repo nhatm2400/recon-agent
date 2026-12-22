@@ -103,8 +103,10 @@ class Generator:
         if style == "spaces":
             return f"CTT {ref[:2]} {ref[2:6]}.{ref[6:]} THANH TOAN DON HANG"
         if style == "name":
-            plain = f"{bank_name(customer)} CHUYEN TIEN MUA HANG"
-            return rng.choice((plain, by_bank(rng, "TT DON HANG", customer)))
+            if rng.random() < 0.5:
+                return f"{bank_name(customer)} CHUYEN TIEN MUA HANG"
+            holder = bank_name(customer)
+            return Memo(by_bank(rng, "TT DON HANG", holder), customer, "", holder=holder)
         return write(rng, customer, self.someone_else(customer))
 
     def stranger(self, customer: str) -> str:
@@ -137,10 +139,10 @@ class Generator:
         ours = [i for i, memo in lines.items() if memo.fits(order.customer)]
         if len(ours) == 1 and not any(lines[ours[0]].fits(o.customer) for o in others):
             label = WRONG_REF
-        elif not ours and all(memo.shows for memo in lines.values()):
+        elif not ours and not any(memo.unclear(order.customer) for memo in lines.values()):
             label = MISSING_RECORD
         else:
-            label = UNKNOWN  # dòng không ghi tên, hoặc hai khách cùng khớp một dòng
+            label = UNKNOWN  # có dòng không rõ của ai, hoặc hai khách cùng khớp một dòng
         return Truth(order.ref, label, True, truth.bank_ids)
 
     def add_order(self) -> None:
