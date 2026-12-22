@@ -1,58 +1,55 @@
 import argparse
 import asyncio
+import json
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
-from mcp import Client, StdioServerParameters
-
-from .agent import investigate, summary
-from .baseline import Prediction, by_rules
+from .agent import read_names
+from .baseline import Prediction, by_names, by_rules
 from .gemini import Gemini, LLMError
-from .generate import Generator
-from .models import UNKNOWN, Truth, read_csv
-from .score import report, score
-from .server import load_book, proposals_path
+from .generate import Generator, from_memos
+from .models import Truth, read_csv
+from .proposals import Book
+from .score import is_right, report, score
+from .server import load_book
 
-SCOPES = {"unknown": "luật + agent", "all": "chỉ agent"}
 
-
-def run(data: Path) -> None:
+def run(data: Path, errors: bool = False) -> None:
     truth = read_csv(data / "truth.csv", Truth)
-    book = load_book(data, "unknown")
-    rules = by_rules(book.result)
-    print("## Chỉ luật\n")
-    print(report(score(book.result, rules, truth)))
-    for scope, title in SCOPES.items():
-        saved = load_book(data, scope).saved
-        if not saved:
+    result = load_book(data, "").result
+    print(f"## Chỉ luật\n\n{report(score(result, by_rules(result), truth))}\n")
+    print(f"## Luật và so tên\n\n{report(score(result, by_names(result), truth))}\n")
+    for path in sorted(data.glob("names-*.jsonl")):
+        model = path.stem.removeprefix("names-")
+        book = load_book(data, model)
+        guesses = [Prediction(p.ref, p.label, p.bank_id) for p in book.proposals()]
+        print(f"## Luật và agent {model} (đã đọc {len(book.names)}/{len(book.lines)} dòng)\n")
+        print(f"{report(score(result, guesses, truth))}\n")
+        if errors:
+            print_errors(book, guesses, truth)
+
+
+def print_errors(book: Book, guesses: list[Prediction], truth: list[Truth]) -> None:
+    answers = {t.ref: t for t in truth}
+    for guess in guesses:
+        answer, case = answers[guess.ref], book.cases[guess.ref]
+        if is_right(guess, answer):
             continue
-        # Case agent chưa xử lý: giữ kết quả của luật, hoặc tính là unknown nếu chỉ chấm agent.
-        rest = {p.ref: p if scope == "unknown" else Prediction(p.ref, UNKNOWN) for p in rules}
-        agent = {ref: Prediction(ref, p.label, p.bank_id) for ref, p in saved.items()}
-        print(f"\n## {title[0].upper()}{title[1:]} ({len(saved)} case agent đã xử lý)\n")
-        print(report(score(book.result, (rest | agent).values(), truth)))
+        print(f"- {guess.ref}, khách {case.order.customer if case.order else 'không có'}:")
+        print(f"  đáp án {answer.label} {answer.bank_ids}, kết luận {guess.label} {guess.bank_id}")
+        for line in book.result.by_money.get(case.due, []):
+            print(f"  {line.line_id} {line.memo!r} đọc là {book.names.get(line.line_id)!r}")
 
 
-async def run_agent(data: Path, scope: str, limit: int | None) -> None:
-    book = load_book(data, scope)
-    todo = sorted(p.ref for p in by_rules(book.result) if scope == "all" or p.label == UNKNOWN)
-    todo = [ref for ref in todo if ref not in book.saved][:limit]
-    if not todo:
-        print("Không còn case nào cần xử lý")
+def run_agent(data: Path) -> None:
+    llm = Gemini()
+    book = load_book(data, llm.model)
+    if not book.unread():
+        print("Không còn dòng nào cần đọc")
         return
-    llm, traces = Gemini(), []
-    args = ["-m", "recon.server", "--data", str(data), "--scope", scope]
-    async with Client(StdioServerParameters(command=sys.executable, args=args)) as client:
-        try:
-            for i, ref in enumerate(todo, 1):
-                traces.append(await investigate(client, llm, ref))
-                print(f"[{i}/{len(todo)}] {ref}: {traces[-1].turns} lượt", flush=True)
-        except LLMError as e:
-            print(f"Dừng ở {ref}: {e}\nChạy lại lệnh này để làm tiếp.", file=sys.stderr)
-    if traces:
-        print(summary(traces, llm.model))
-    if len(traces) < len(todo):
-        sys.exit(1)
+    usage = asyncio.run(read_names(book, llm))
+    print(json.dumps({"model": llm.model} | asdict(usage)))
 
 
 def main() -> None:
@@ -63,26 +60,28 @@ def main() -> None:
     gen = sub.add_parser("generate", help="sinh dữ liệu giả có đáp án")
     gen.add_argument("--n", type=int, default=5000)
     gen.add_argument("--seed", type=int, default=7)
+    gen.add_argument("--memos", type=Path, help="lấy nội dung chuyển khoản từ file viết tay")
     score_ = sub.add_parser("run", help="khớp, phân loại và chấm điểm")
-    agent = sub.add_parser("agent", help="cho agent điều tra case lệch (cần GEMINI_API_KEY)")
-    agent.add_argument("--scope", choices=SCOPES, default="unknown", help="case luật bỏ hay tất cả")
-    agent.add_argument("--limit", type=int, help="chỉ xử lý bấy nhiêu case")
+    score_.add_argument("--errors", action="store_true", help="in từng case agent làm sai")
+    agent = sub.add_parser("agent", help="cho agent đọc dòng tiền chưa rõ (cần GEMINI_API_KEY)")
     for p in (gen, score_, agent):
         p.add_argument("--data", type=Path, default=Path("data"))
     args = parser.parse_args()
 
     try:
         if args.command == "generate":
-            old = [p for s in SCOPES if (p := proposals_path(args.data, s)).exists()]
-            if old:
+            if any(args.data.glob("*.jsonl")):
                 sys.exit(f"{args.data} đang có kết quả của agent, hãy dùng --data thư mục khác")
-            Generator(args.n, args.seed).run().save(args.data)
-            print(f"Đã sinh {args.n} đơn hàng vào {args.data}")
+            made = from_memos(args.memos) if args.memos else Generator(args.n, args.seed).run()
+            made.save(args.data)
+            print(f"Đã sinh {len(made.orders)} đơn hàng vào {args.data}")
         elif args.command == "run":
-            run(args.data)
+            run(args.data, args.errors)
         else:
-            asyncio.run(run_agent(args.data, args.scope, args.limit))
-    except (OSError, ValueError, LLMError) as e:
+            run_agent(args.data)
+    except LLMError as e:
+        sys.exit(f"Lỗi: {e}\nChạy lại lệnh này để làm tiếp.")
+    except (OSError, ValueError) as e:
         sys.exit(f"Lỗi: {e}")
 
 

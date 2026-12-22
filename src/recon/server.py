@@ -1,102 +1,63 @@
-"""MCP server cho agent: tra cứu và gửi đề xuất. Không có công cụ nào ghi sổ hay đọc đáp án."""
+"""MCP server: xem case, lấy dòng cần đọc, nộp tên đã đọc. Không có công cụ ghi sổ."""
 
 import argparse
 from dataclasses import asdict
-from datetime import date
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Any
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, Field
 
-from .baseline import by_rules
 from .match import reconcile
-from .models import (
-    CUTOFF,
-    KINDS,
-    UNKNOWN,
-    BankLine,
-    Order,
-    Settlement,
-    contract_fee,
-    read_csv,
-)
-from .proposals import ProposalBook
+from .models import BankLine, Order, Settlement, read_csv
+from .proposals import Book
 
-MAX_LINES = 20
+BATCH = 20
 
 
-class Payer(BaseModel):
+class Reading(BaseModel):
     line_id: str
-    payer: str = Field(
-        description="Tên người trong nội dung chuyển khoản, chép nguyên văn cả họ và chữ viết tắt, "
-        "bỏ danh xưng và từ không phải tên. Để trống nếu không có tên."
-    )
+    name: str = Field(description="Tên chép nguyên văn từ memo; để trống nếu memo không ghi tên.")
 
 
-def proposals_path(data: Path, scope: str) -> Path:
-    return data / f"proposals-{scope}.jsonl"
-
-
-def load_book(data: Path, scope: str) -> ProposalBook:
+def load_book(data: Path, model: str) -> Book:
     files = (("orders", Order), ("settlement", Settlement), ("bank", BankLine))
     result = reconcile(*(read_csv(data / f"{f}.csv", c) for f, c in files))
-    linked = {}
-    if scope == "unknown":  # luật chạy trước, agent không được lấy dòng tiền luật đã gắn
-        linked = {p.bank_id: p.ref for p in by_rules(result) if p.bank_id}
-    return ProposalBook(result, proposals_path(data, scope), linked)
+    return Book(result, data / f"names-{model}.jsonl")
 
 
-def build_server(book: ProposalBook) -> MCPServer:
+def build_server(book: Book) -> MCPServer:
     server = MCPServer("recon")
 
     @server.tool()
     def get_case(ref: str) -> dict[str, Any]:
-        """Xem đơn hàng, các dòng quyết toán và các dòng sao kê đã gắn với một mã đơn."""
+        """Xem một đơn bị lệch: đơn hàng, quyết toán, sao kê, các khoản tiền có thể là của đơn này
+        và kết luận hiện tại."""
         case = book.cases.get(ref)
         if case is None:
-            raise ToolError(f"{ref} không phải case đang mở")
+            raise ToolError(f"{ref} không phải đơn đang bị lệch")
         return {
-            "ref": ref,
             "order": asdict(case.order) if case.order else None,
             "settlement": [asdict(s) for s in case.settlement],
             "bank": [asdict(b) for b in case.bank],
-            "contract_fee": contract_fee(case.order.amount) if case.order else None,
-            "statement_cutoff": CUTOFF,
+            "possible_bank": [asdict(b) for b in book.result.by_money.get(case.due, [])],
+            "proposal": asdict(book.propose(ref)),
         }
 
     @server.tool()
-    def search_unlinked_bank(booked: date, amount: int) -> dict[str, Any]:
-        """Tìm dòng sao kê không có mã đơn hợp lệ, theo ngày tiền về (YYYY-MM-DD) và số tiền.
-
-        claimed_by: đơn khác đã được đề xuất gắn dòng này, null nếu chưa có.
-        """
-        found = [
-            asdict(b) | {"claimed_by": book.claimed.get(b.line_id)}
-            for b in book.unlinked.values()
-            if (b.booked, b.amount) == (booked, amount)
-        ]
-        return {"total": len(found), "lines": found[:MAX_LINES]}
+    def unread_lines() -> dict[str, Any]:
+        """Lấy các dòng sao kê chưa rõ trả cho ai, cần đọc tên."""
+        lines = book.unread()
+        return {
+            "remaining": len(lines),
+            "lines": [{"line_id": b.line_id, "memo": b.memo} for b in lines[:BATCH]],
+        }
 
     @server.tool()
-    def propose(
-        ref: str,
-        payers: Annotated[
-            list[Payer],
-            Field(
-                description="Tên đọc được ở từng dòng mà search_unlinked_bank trả về, đủ mọi dòng. "
-                "Để danh sách trống nếu không có dòng nào."
-            ),
-        ],
-        label: Literal[(*KINDS, UNKNOWN)],
-        reason: Annotated[str, Field(description="Một câu tiếng Việt, có nêu bằng chứng.")],
-    ) -> dict[str, Any]:
-        """Gửi kết luận để người có quyền xem xét. Mỗi mã đơn chỉ gửi được một lần."""
-        try:
-            return asdict(book.add(ref, label, reason, {p.line_id: p.payer for p in payers}))
-        except ValueError as e:
-            raise ToolError(str(e)) from e
+    def submit_names(readings: list[Reading]) -> dict[str, Any]:
+        """Nộp tên đã đọc. Tên không hợp lệ bị trả lại kèm lý do để đọc lại."""
+        return {"rejected": book.submit({r.line_id: r.name for r in readings})}
 
     return server
 
@@ -104,6 +65,6 @@ def build_server(book: ProposalBook) -> MCPServer:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", type=Path, required=True)
-    parser.add_argument("--scope", required=True)
+    parser.add_argument("--reader", default="mcp", help="tên file lưu kết quả đọc")
     args = parser.parse_args()
-    build_server(load_book(args.data, args.scope)).run()
+    build_server(load_book(args.data, args.reader)).run()

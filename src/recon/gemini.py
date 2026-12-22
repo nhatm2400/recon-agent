@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -60,11 +61,16 @@ class Gemini:
                 with urllib.request.urlopen(request, timeout=90) as response:
                     return json.load(response)
             except urllib.error.HTTPError as e:
-                problem = f"HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:300]}"
+                detail = e.read().decode("utf-8", "replace")
+                problem = f"HTTP {e.code}: {detail[:300]}"
+                if "PerDay" in detail:  # chờ vài giây cũng vô ích
+                    raise LLMError(f"đã hết quota trong ngày của {self.model}") from None
                 if e.code not in RETRY:
                     raise LLMError(problem) from None
             except (urllib.error.URLError, TimeoutError) as e:
                 problem = f"không kết nối được: {e}"
             if attempt < self.retries:
-                time.sleep(5 * 2**attempt)
+                wait = 5 * 2**attempt
+                print(f"Gemini bận, {wait} giây nữa thử lại ({problem[:40]})", file=sys.stderr)
+                time.sleep(wait)
         raise LLMError(problem)

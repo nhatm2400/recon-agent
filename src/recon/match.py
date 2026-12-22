@@ -3,8 +3,10 @@
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import date
+from functools import cached_property
 
-from .models import BankLine, Order, Settlement, contract_fee
+from .models import CUTOFF, BankLine, Order, Settlement, contract_fee
 
 REF = re.compile(r"\bDH[A-Z0-9]{8}\b")
 
@@ -21,12 +23,27 @@ class Case:
     def rows(self, type_: str) -> list[Settlement]:
         return [s for s in self.settlement if s.type == type_]
 
+    @property
+    def due(self) -> tuple[date, int] | None:
+        """Ngày và số tiền cổng báo đã chuyển mà sao kê chưa thấy; None nếu không phải kiểu này."""
+        payments = self.rows("payment")
+        if self.order is None or len(payments) != 1 or self.bank or payments[0].payout > CUTOFF:
+            return None
+        return payments[0].payout, payments[0].net
+
 
 @dataclass
 class Result:
     matched: list[Case]
     cases: list[Case]  # cần xem xét
     unlinked: list[BankLine]  # dòng sao kê không gắn được với đơn nào
+
+    @cached_property
+    def by_money(self) -> dict[tuple[date, int], list[BankLine]]:
+        found = defaultdict(list)
+        for line in self.unlinked:
+            found[line.booked, line.amount].append(line)
+        return found
 
 
 def is_clean(case: Case) -> bool:

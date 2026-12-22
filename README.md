@@ -1,13 +1,13 @@
 # recon-agent
 
-Đối soát ba nguồn: đơn hàng, file quyết toán của cổng thanh toán và sao kê ngân hàng. Luật cố định khớp phần rõ ràng. Phần lệch do agent điều tra và đề xuất cách xử lý; chỉ khi con người duyệt thì hệ thống mới ghi sổ.
+Đối soát ba nguồn: đơn hàng, file quyết toán của cổng thanh toán và sao kê ngân hàng. Luật cố định khớp phần rõ ràng. Phần còn lại cần đọc hiểu nội dung chuyển khoản thì giao cho agent. Agent chỉ đề xuất; con người duyệt thì hệ thống mới ghi sổ.
 
-**Trạng thái:** đã có agent và đo ba lần. Lần 3 không gắn nhầm khoản nào nhưng nhóm khó mới đúng 90,3%. Bản sửa sau lần 3 chưa đo với mô hình thật. Chưa có bước duyệt, chưa ghi sổ.
+**Trạng thái:** agent đã được thiết kế lại theo lỗi đo được ở ba lần chạy đầu và đang được đo trên bộ dữ liệu mới. Chưa có bước duyệt, chưa ghi sổ.
 
 | Bước | Nội dung | Trạng thái |
 |---|---|---|
 | 1 | Sinh dữ liệu giả có đáp án, khớp bằng luật, bộ chấm điểm | Xong |
-| 2 | Agent điều tra case lệch qua MCP, chỉ có quyền đọc và đề xuất | Đang đo |
+| 2 | Agent đọc nội dung chuyển khoản qua MCP, chỉ có quyền đọc và đề xuất | Đang đo |
 | 3 | Duyệt, ghi sổ đúng một lần, nhật ký, test gây lỗi | Chưa |
 | 4 | Giao diện duyệt, bản chạy thử công khai | Chưa |
 
@@ -28,12 +28,11 @@ Chạy agent cần khóa Gemini API. Đặt khóa vào `.env` (file này không 
 
 ```powershell
 Copy-Item .env.example .env       # rồi điền GEMINI_API_KEY
-python -m recon agent --limit 3   # thử 3 case trước
-python -m recon agent             # phần còn lại, bị ngắt thì chạy lại để làm tiếp
-python -m recon run               # so "chỉ luật" với "luật + agent"
+python -m recon agent             # bị ngắt thì chạy lại để làm tiếp
+python -m recon run --errors      # chấm lại, in từng case agent làm sai
 ```
 
-`python -m recon agent --scope all` cho agent xử lý mọi case lệch, để so thêm phương án "chỉ agent".
+Muốn đổi mô hình thì đặt `GEMINI_MODEL`. Mỗi mô hình có file kết quả riêng nên so được nhiều mô hình trên cùng dữ liệu.
 
 ## Các loại lệch
 
@@ -45,74 +44,75 @@ python -m recon run               # so "chỉ luật" với "luật + agent"
 | `refund_unrecorded` | Cổng đã hoàn tiền nhưng đơn hàng vẫn ghi đã thanh toán |
 | `missing_record` | Thiếu bản ghi ở cổng hoặc ở ngân hàng |
 | `wrong_ref` | Tiền đã về nhưng nội dung chuyển khoản sai hoặc thiếu mã đơn |
+| `unknown` | Dữ liệu không đủ để kết luận, phải có người xem |
 
 Phí đúng hợp đồng không phải là lệch: luật tự trừ phí rồi khớp.
-
-## Nguyên tắc khớp
 
 Một đơn chỉ được khớp khi mã đơn, số tiền, phí và ngày tiền về đều đúng ở cả ba nguồn. Sai một chi tiết thì thành case cần xem xét. Khớp nhầm nguy hiểm hơn bỏ sót, vì case bỏ sót còn có người xem lại.
 
 ## Agent
 
+Luật giải được khoảng 88% số case lệch. Phần còn lại là khi tiền về đúng ngày, đúng số nhưng nội dung không có mã đơn, chỉ có kiểu `chong a chi tra tien binh giu nhiet`. Phải đọc hiểu thì mới biết khoản này của khách tên Chi, không phải của khách tên Bình.
+
 ```
-case luật không giải được
-  -> agent (Gemini) -> MCP server: get_case, search_unlinked_bank, propose
-                         -> code kiểm đề xuất -> data/proposals-*.jsonl -> chờ người duyệt
+dòng tiền chưa rõ của ai
+  -> Gemini đọc từng lô 20 dòng qua MCP, chép ra tên khách trong mỗi dòng
+  -> code kiểm tên chép ra, sai thì trả lại kèm lý do để đọc lại
+  -> code so tên với các đơn đang chờ tiền, ra kết luận, lý do và việc cần làm
+  -> chờ người duyệt
 ```
 
-- MCP server không có công cụ ghi sổ và không đọc file đáp án.
-- Mỗi đề xuất phải khớp số liệu: gắn dòng tiền thì đúng ngày, đúng số tiền, dòng đó chưa thuộc đơn khác. Sai thì bị trả lại kèm lý do.
-- Mô hình chỉ đọc: chép tên người trong từng dòng sao kê tìm được. Code so tên đó với tên khách và quyết định dòng nào là tiền của khách. Kết luận trái với kết quả so tên thì bị trả lại.
-- Tên chép ra phải có thật trong nội dung chuyển khoản. Bỏ mất họ hoặc chữ viết tắt đứng cạnh thì phải chép lại, để `PHUC HOANG` không bị đọc thành `PHUC`.
-- So tên: tên gọi phải trùng, các chữ còn lại phải nằm trong tên khách, chữ viết tắt phải khớp. Hai dòng cùng của khách thì chuyển người xử lý.
-- Hai đơn cùng nhận được một khoản tiền (`C TRANG`, hai khách cùng tên Trang) thì cả hai chuyển người xử lý, thay vì để đơn chạy trước được nhận.
-- Đã chép tên thì phải theo kết quả so tên, kể cả khi mô hình muốn chọn `unknown`.
-- Agent không lấy được dòng tiền mà luật đã gắn cho đơn khác.
-- Việc cần làm (gắn tiền, tra soát, hoàn khoản thừa...) do code chọn theo loại lệch, mô hình không tự nghĩ ra.
-- Sau 6 lượt chưa kết luận được thì case chuyển cho người xử lý.
-- Nội dung chuyển khoản do người lạ viết nên chỉ được coi là dữ liệu. Nếu mô hình vẫn bị lừa, điều tệ nhất nó làm được là gửi một đề xuất sai để người duyệt xem.
+**Mô hình chỉ đọc, code quyết định.** Ranh giới này có được sau ba lần đo (xem phần kết quả):
 
-## Mốc "chỉ luật"
+- Mô hình không được cho biết tên khách đang chờ tiền, nên không thể đoán theo.
+- Tên phải được chép nguyên văn. Bỏ mất họ hay chữ viết tắt đứng cạnh thì phải chép lại, để `PHUC HOANG` không bị đọc thành `PHUC`.
+- So tên: tên gọi phải trùng, các chữ còn lại phải nằm trong tên khách hoặc là chữ viết tắt đúng.
+- Chỉ gắn tiền khi đúng một dòng khớp đúng một khách. Hai khách cùng khớp, có dòng không ghi tên ai, hoặc `CHI ck tien` (chị nào đó hay khách tên Chi?) thì chuyển người xử lý.
+- Dòng nào đọc 4 lượt vẫn không hợp lệ thì cũng chuyển người xử lý.
+- Nội dung chuyển khoản do người lạ viết nên chỉ được coi là dữ liệu. MCP server không có công cụ ghi sổ và không đọc file đáp án. Nếu mô hình bị lừa, điều tệ nhất xảy ra là một đề xuất sai để người duyệt xem.
 
-Đây là điểm mà agent phải vượt qua. Kết quả với `--n 5000 --seed 7`:
+## Dữ liệu và cách chấm
 
-- Tự khớp 4.667 trên 5.000 đơn, khớp nhầm 0, báo động giả 0.
-- Trong 333 case lệch, phân loại đúng 290 (87,1%), sai 0, chuyển người xử lý 43.
+Có hai bộ, cả hai đều là dữ liệu giả:
 
-| Nhóm | Đúng | Tổng |
+- **Bộ sinh tự động** (`python -m recon generate --seed N`): 5.000 đơn, 22 cách viết nội dung chuyển khoản, tên ngân hàng tự thêm vào, tên hàng hóa trông giống tên người (`giay nam`, `son moi`), nhiều khách trùng tên, khoản tiền trùng ngày trùng số của người khác, và cả câu lệnh gài vào nội dung để lừa mô hình.
+- **Bộ viết tay** (`python -m recon generate --memos eval/memos.csv --data data-tay`): 90 nội dung chuyển khoản không theo mẫu của bộ sinh, viết trước khi cho bất kỳ mô hình nào đọc. Bộ này để kiểm tra mô hình có đọc hiểu thật không.
+
+Ba con số cần nhìn:
+
+1. **Gắn nhầm tiền**: đem tiền của người khác gắn vào đơn. Phải bằng 0.
+2. **Nhóm khó**: các case luật không giải được hoặc có khoản tiền dễ nhầm. Mục tiêu từ 95%.
+3. **Chuyển người không cần thiết**: case có đủ căn cứ mà vẫn đẩy cho người.
+
+Seed nào đã dùng để tìm lỗi thì không dùng để đo nữa.
+
+## Kết quả
+
+Hai mốc để so, tính trên 60 bộ dữ liệu (seed 200 đến 259, 300.000 đơn):
+
+| Cách làm | Nhóm khó | Gắn nhầm tiền |
 |---|---|---|
-| Dễ | 290 | 292 |
-| Khó | 0 | 41 |
+| Luật và so tên, không dùng mô hình | 1.722/2.849 (60,4%) | 236 |
+| Nếu mọi tên đều được đọc đúng | 2.849/2.849 | 0 |
 
-Case khó là khi nội dung chuyển khoản không có mã, tên chỉ còn một phần (`C LINH CK TIEN DON HANG`), hoặc có khoản tiền trùng ngày, trùng số nhưng của người khác. Luật được viết để không đoán trong các case này, nên 0 là do thiết kế. Với agent, hai con số cần nhìn là nhóm khó và số lần gắn nhầm tiền.
+Dòng thứ hai cho biết phần code phía sau mô hình không tự gây lỗi trên dữ liệu này: lỗi còn lại, nếu có, là do đọc sai tên.
 
-## Kết quả đo agent
+Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (chỉ có 4 cách viết), mô hình là gemini-3.5-flash-lite:
 
-Mục tiêu: đúng từ 95% nhóm khó và không gắn nhầm khoản nào.
-
-| Lần | Mô hình | Seed | Nhóm khó | Gắn nhầm tiền |
+| Lần | Seed | Nhóm khó | Gắn nhầm tiền | Rút ra |
 |---|---|---|---|---|
-| 1 | gemini-3.5-flash-lite | 7 | 27/41 (65,9%) | 14 |
-| 2 | gemini-3.5-flash-lite | 11 | 39/45 (86,7%) | 4 |
-| 2 | gemini-3.5-flash-lite | 12 | 34/41 (82,9%) | 3 |
-| 3 | gemini-3.5-flash-lite | 13 | 34/40 (85,0%) | 0 |
-| 3 | gemini-3.5-flash-lite | 14 | 31/32 (96,9%) | 0 |
+| 1 | 7 | 27/41 (65,9%) | 14 | Agent ghi rõ tên không khớp mà vẫn gắn tiền: định nghĩa nhãn trong prompt thiếu ý "tiền phải của chính khách đó" |
+| 2 | 11, 12 | 73/86 (84,9%) | 7 | Agent so tên sai cả hai chiều. Một luật so tên đơn giản đúng 77/86 và không gắn nhầm, nên việc so tên chuyển sang code |
+| 3 | 13, 14 | 65/72 (90,3%) | 0 | Cả 7 lỗi là chọn `unknown` quá sớm, nên việc kết luận cũng chuyển sang code |
 
-Ở lần 1, cả 14 lần gắn nhầm đều là tiền của người lạ. Nhiều lần agent ghi rõ trong lý do rằng tên không khớp mà vẫn chọn `wrong_ref`, vì prompt định nghĩa nhãn này là "nội dung sai hoặc thiếu mã đơn", không nói tiền phải là của chính khách đó. Đã sửa định nghĩa và bắt agent nêu bằng chứng trước.
-
-Ở lần 2, agent tự đánh giá khoản tiền có phải của khách không, và đánh giá sai cả hai chiều: nhận tiền của `HOANG T. PHUC` cho khách Vũ Thị Phúc, nhưng lại từ chối `C HA` của khách tên Hà. Trên cùng hai seed này, một luật so tên gọi và họ đúng 77/86 và không gắn nhầm khoản nào, tức là tốt hơn agent (73/86, gắn nhầm 7). Vì vậy việc so tên được chuyển sang code.
-
-Ở lần 3, agent đúng 65/72 và không gắn nhầm; luật so tên trên cùng dữ liệu đúng 63/72 và gắn nhầm 1. Cả 7 đơn chưa giải được đều có từ hai dòng tiền trở lên: mô hình chép tên đúng nhưng chọn `unknown` quá sớm. Đã sửa để code không nhận `unknown` khi tên đã đủ rõ. Tính lại bằng chính các tên mô hình đã chép ở lần 3 thì đúng 70/72, gắn nhầm 0; đây là số tính lại, chưa phải số đo mới. Hai đơn còn lại là hai khách cùng tên Trang và một khoản tiền chỉ ghi `C TRANG`.
-
-Seed nào đã dùng để tìm lỗi thì không dùng để đo nữa. Lần sau đo trên seed 15 và 16.
+Đến đây mô hình chỉ còn một việc là đọc tên. Vì vậy agent được viết lại: đọc theo lô thay vì từng case, nên 5.000 đơn chỉ cần vài lần gọi mô hình thay vì vài trăm lần.
 
 ## Giới hạn
 
-- Dữ liệu là giả và do cùng người viết luật sinh ra. Kết quả cho thấy bộ chấm và luật chạy đúng, không cho biết độ chính xác trên dữ liệu thật.
-- Trên dữ liệu giả này, một luật so tên khách đơn giản cũng giải được khoảng 88% nhóm khó (đo riêng trên 6 seed, không nằm trong repo). Agent phải hơn mức đó thì mới đáng dùng.
-- Nội dung chuyển khoản mơ hồ chỉ có 4 mẫu câu. Nếu viết sẵn danh sách từ của 4 mẫu này để đọc tên thì không cần mô hình cũng đúng hết. Muốn chứng minh mô hình có ích thì phải thêm nhiều cách viết hơn.
+- Dữ liệu là giả và do cùng người viết luật sinh ra. Kết quả không cho biết độ chính xác trên dữ liệu thật.
+- `vo Khoi` không dấu có thể là vợ Khôi hoặc Võ Khôi. Code coi là họ Võ.
 - Tên khách và nội dung chuyển khoản được gửi tới Gemini. Dữ liệu ở đây là giả; với dữ liệu thật phải che hoặc dùng mô hình nội bộ.
-- Mỗi giao dịch ứng với một dòng sao kê. Nhiều cổng thật chuyển gộp một khoản cho cả ngày; trường hợp này chưa làm.
+- Mỗi giao dịch ứng với một dòng sao kê, và nội dung khách viết được giữ nguyên. Nhiều cổng thật chuyển gộp một khoản cho cả ngày; trường hợp này chưa làm.
 - Tiền luôn về sau một ngày, chưa tính cuối tuần và ngày lễ.
 - Mỗi đơn có tối đa một lỗi. Chưa có đơn vừa lệch phí vừa sai mã.
 - Các loại lệch dựng theo cách đối soát phổ biến, chưa kiểm với kế toán thật.
@@ -122,11 +122,13 @@ Seed nào đã dùng để tìm lỗi thì không dùng để đo nữa. Lần s
 | Tệp | Việc |
 |---|---|
 | `src/recon/models.py` | Kiểu dữ liệu, hằng số hợp đồng, đọc và kiểm CSV |
+| `src/recon/memos.py` | Các cách viết nội dung chuyển khoản |
 | `src/recon/generate.py` | Sinh dữ liệu giả và đáp án |
 | `src/recon/match.py` | Khớp bằng luật |
-| `src/recon/baseline.py` | Phân loại case bằng if/else |
-| `src/recon/score.py` | Chấm điểm |
+| `src/recon/baseline.py` | Phân loại case bằng luật; luật so tên để làm đối thủ của agent |
+| `src/recon/proposals.py` | Kiểm tên mô hình chép ra, so tên và ra đề xuất |
 | `src/recon/server.py` | MCP server cho agent |
-| `src/recon/proposals.py` | Kiểm và lưu đề xuất |
 | `src/recon/agent.py` | Vòng lặp của agent và prompt |
 | `src/recon/gemini.py` | Gọi Gemini qua REST |
+| `src/recon/score.py` | Chấm điểm |
+| `eval/memos.csv` | 90 nội dung chuyển khoản viết tay |
