@@ -30,6 +30,7 @@ from .models import (
 
 SHOWN = 20  # số giao dịch tối đa đưa ra cho người xem với một lô
 TITLES = set("C A E B CHI ANH EM CO CHU BAC ONG BA MS MR".split())
+KIN = set("ME MA BO CHA VO CHONG CON CHAU BE DI CAU MO THIM BAN".split())
 MIDDLE_NAMES = set("VAN THI MINH NGOC QUOC THANH GIA HUU DUC XUAN KIM THU BAO DINH CONG".split())
 # Gặp những chữ này thì phần đứng trước không còn thuộc về tên.
 BREAKS = set("CK TIEN CHUYEN KHOAN TRA TT TOAN MUA CHO NHO GUI GIUP CHONG NHA HANG LA TY".split())
@@ -136,10 +137,10 @@ def hidden_name(memo: str, names: list[str]) -> str:
 
 
 def is_payee(memo: str, name: str) -> bool:
-    """Nội dung nói rõ khoản này của người này: "tra ho Lan", "tien cho c Lan", "em la Lan"."""
+    """Nội dung nói rõ khoản này của người này: "tra ho Lan", "cho me Lan", "em la Lan"."""
     if name in TITLES and not titled(memo, name):
         return False  # "cho anh Ha": ANH là danh xưng
-    before = rf"\b(CHO|HO|GIUP|LA)( ({'|'.join(TITLES)}))? $"
+    before = rf"\b(CHO|HO|GIUP|LA)( ({'|'.join(TITLES | KIN)}))? $"
     return any(re.search(before, m.string[: m.start()]) for m in spots(memo, name))
 
 

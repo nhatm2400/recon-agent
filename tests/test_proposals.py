@@ -78,6 +78,7 @@ def test_the_person_asking_for_help_is_the_payee(tmp_path):
         ("Nguyễn Thanh Hà", "ck ho chu ha tien phu kien", "HA TIEN", ["HA TIEN"], "'TIEN' trong"),
         ("Lê Văn Tiến", "chuyen tien mua giay", "TIEN", ["TIEN"], "'TIEN' trong"),
         ("Nguyễn Văn An", "An tra tien ao cho c Linh", "AN", ["AN", "LINH"], "của 'LINH'"),
+        ("Nguyễn Văn An", "An ck tien thuoc cho me Linh", "AN", ["AN", "LINH"], "của 'LINH'"),
         ("Lê Ngọc Chi", "LE N. CHI MUA HANG", "", [], "chữ cuối trong 'N. CHI'"),
         ("Lê Ngọc Chi", "EM CHI CK TIEN", "", [], "chữ cuối trong 'EM CHI'"),
         ("Lê Ngọc Chi", "vy ck ho a chi", "VY", ["VY"], "chữ cuối trong 'HO A CHI'"),
