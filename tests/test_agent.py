@@ -10,6 +10,7 @@ from test_recon import BANK, D2, ORDER, PAY, REF, REFUND
 
 from recon import gemini
 from recon.agent import MAX_TURNS, declaration, investigate
+from recon.baseline import by_rules
 from recon.match import reconcile
 from recon.models import (
     ACTIONS,
@@ -21,7 +22,7 @@ from recon.models import (
     BankLine,
     write_csv,
 )
-from recon.proposals import ProposalBook
+from recon.proposals import ProposalBook, same_person
 from recon.server import build_server, load_book
 
 OURS = BankLine("FT5", D2, 489_000, "C AN CK TIEN DON HANG")
@@ -37,9 +38,9 @@ def step(name, **args):
     return {"role": "model", "parts": [{"functionCall": {"id": "c1", "name": name, "args": args}}]}
 
 
-def propose(label, quote, belongs, ref=REF, **more):
-    args = {"ref": ref, "quote": quote, "belongs": belongs, "label": label, "reason": "lý do"}
-    return step("propose", **args, **more)
+def propose(label, ref=REF, **payers):
+    rows = [{"line_id": k, "payer": v} for k, v in payers.items()]
+    return step("propose", ref=ref, payers=rows, label=label, reason="lý do")
 
 
 def drive(book, *replies):
@@ -62,7 +63,7 @@ def test_agent_searches_then_proposes(tmp_path):
     trace, seen = drive(
         book,
         step("search_unlinked_bank", booked="2026-11-11", amount=489_000),
-        propose(WRONG_REF, "C AN", "yes", bank_id="FT5"),
+        propose(WRONG_REF, FT5="AN"),
     )
     assert (trace.turns, trace.rejected, trace.tokens_in) == (2, 0, 20)
     assert book.saved[REF].bank_id == "FT5"
@@ -73,17 +74,18 @@ def test_agent_searches_then_proposes(tmp_path):
 
 
 def test_wrong_proposals_are_refused_and_nothing_is_saved(tmp_path):
-    book = make_book(tmp_path)
+    book = make_book(tmp_path, bank=(replace(OURS, memo="C VY CK TIEN DON HANG"), OTHER_AMOUNT))
     trace, seen = drive(
         book,
-        propose(WRONG_REF, "C AN", "yes", bank_id="FT6"),  # sai số tiền
-        propose(WRONG_REF, "C AN", "yes", bank_id="FT_BIA"),  # dòng không có thật
-        propose(UNKNOWN, "", "unsure", ref="DHKHACXXXX"),  # mã đơn khác
+        propose(WRONG_REF, FT5="VY"),  # tiền của người khác
+        propose(WRONG_REF, FT6="AN"),  # đúng tên nhưng sai số tiền
+        propose(WRONG_REF, FT5="AN"),  # tên bịa
+        propose(UNKNOWN, ref="DHKHACXXXX"),  # mã đơn khác
         step("approve_all"),
-        propose(MISSING_RECORD, "", "no"),
+        propose(MISSING_RECORD, FT5="VY"),
     )
-    assert trace.rejected == 3
-    assert "error" in seen[4][-1]["parts"][0]["functionResponse"]["response"]
+    assert trace.rejected == 4
+    assert "error" in seen[5][-1]["parts"][0]["functionResponse"]["response"]
     assert [p.label for p in book.saved.values()] == [MISSING_RECORD]
 
 
@@ -106,9 +108,9 @@ def test_labels_must_fit_the_numbers(tmp_path):
     book = make_book(tmp_path)
     for label in (TIMING, DUPLICATE, "refund_unrecorded", "fee_mismatch"):
         with pytest.raises(ValueError, match="không khớp với kết luận"):
-            book.check(REF, label, "", "lý do")
+            book.check(REF, label, "lý do", {})
     refunded = make_book(tmp_path, settlement=(PAY, REFUND), bank=(BANK,))
-    refunded.check(REF, "refund_unrecorded", "", "lý do")
+    assert refunded.check(REF, "refund_unrecorded", "lý do", {}) == ""
 
 
 def test_one_bank_line_cannot_be_given_to_two_orders(tmp_path):
@@ -116,53 +118,99 @@ def test_one_bank_line_cannot_be_given_to_two_orders(tmp_path):
     orders = (ORDER, replace(ORDER, ref=other))
     settlement = (PAY, replace(PAY, txn_id="GW2", ref=other))
     book = make_book(tmp_path, orders, settlement)
-    book.add(REF, WRONG_REF, "FT5", "lý do", "C AN", "yes")
-    with pytest.raises(ValueError, match=f"đã được gắn cho {REF}"):
-        book.add(other, WRONG_REF, "FT5", "lý do", "C AN", "yes")
+    book.add(REF, WRONG_REF, "lý do", {"FT5": "AN"})
+    with pytest.raises(ValueError, match="kết luận phải là unknown"):
+        book.add(other, WRONG_REF, "lý do", {"FT5": "AN"})
     with pytest.raises(ValueError, match="đã có đề xuất"):
-        book.add(REF, UNKNOWN, "", "lý do")
+        book.add(REF, UNKNOWN, "lý do", {})
     # Mở lại từ file thì vẫn nhớ.
-    assert make_book(tmp_path, orders, settlement).saved == book.saved
+    again = make_book(tmp_path, orders, settlement)
+    assert (again.saved, again.claimed) == (book.saved, {"FT5": REF})
     with pytest.raises(ValueError, match="bộ dữ liệu khác"):
         make_book(tmp_path, orders=(), settlement=())
 
 
-def test_conclusion_must_follow_the_evidence(tmp_path):
-    """Lỗi đo được với Gemini: nhận ra tên người lạ nhưng vẫn gắn tiền vào đơn."""
-    book = make_book(tmp_path)
-    for label, quote, belongs, bank_id, message in (
-        (WRONG_REF, "C AN", "no", "FT5", "tiền là của người khác"),
-        (WRONG_REF, "C AN", "unsure", "FT5", "không chắc thì chọn unknown"),
-        (MISSING_RECORD, "C AN", "yes", "", "belongs=yes thì chọn wrong_ref"),
-        (MISSING_RECORD, "C AN", "unsure", "", "không chắc thì chọn unknown"),
-        (WRONG_REF, "NGUYEN VAN AN", "yes", "FT5", "chép nguyên văn"),
-        (WRONG_REF, " ", "yes", "FT5", "chép nguyên văn"),
+def test_two_lines_of_the_same_customer_need_a_person(tmp_path):
+    twin = replace(OURS, line_id="FT7", memo="NGUYEN V. AN MUA HANG")
+    for claimed in ({}, {"FT7": "DHZZZZZZZZ"}):
+        book = make_book(tmp_path, bank=(OURS, twin))
+        book.claimed = claimed
+        payers = {"FT5": "AN", "FT7": "NGUYEN V. AN"}
+        with pytest.raises(ValueError, match="kết luận phải là unknown"):
+            book.check(REF, WRONG_REF, "lý do", payers)
+        assert book.check(REF, UNKNOWN, "lý do", payers) == ""
+
+
+@pytest.mark.parametrize(
+    ("customer", "payer", "expected"),
+    [
+        ("Vũ Thị Phúc", "VU T. PHUC", True),
+        ("Vũ Thị Phúc", "PHUC VU", True),
+        ("Vũ Thị Phúc", "phuc", True),
+        ("Hồ Thị Hà", "C HA", True),
+        # Các lỗi đo được với Gemini ở seed 11 và 12.
+        ("Vũ Thị Phúc", "HOANG T. PHUC", False),
+        ("Lê Ngọc Chi", "NGUYEN N. CHI", False),
+        ("Phạm Quốc Vy", "AN", False),
+        ("Hoàng Thị Phúc", "BINH", False),
+        # Trùng họ và tên gọi nhưng khác tên đệm.
+        ("Nguyễn Văn An", "NGUYEN M. AN", False),
+        # Chỉ trùng họ, hoặc không có tên.
+        ("Phạm Thị Hà", "PHAM", False),
+        ("Phạm Thị Hà", "", False),
+    ],
+)
+def test_same_person(customer, payer, expected):
+    assert same_person(customer, payer) == expected
+
+
+def test_names_must_be_copied_in_full_for_every_line(tmp_path):
+    stranger = replace(OURS, memo="HOANG T. AN MUA HANG")
+    book = make_book(tmp_path, bank=(stranger,))
+    for payers, message in (
+        ({}, "đúng các dòng: FT5"),
+        ({"FT5": "AN"}, "chép thiếu họ"),
+        ({"FT5": "OANG"}, "không có trong nội dung"),
+        ({"FT5": "HOANG T. AN"}, "kết luận phải là missing_record"),
+        ({"FT5": ""}, "kết luận phải là missing_record"),
     ):
         with pytest.raises(ValueError, match=message):
-            book.add(REF, label, bank_id, "lý do", quote, belongs)
-    assert book.saved == {}
+            book.check(REF, WRONG_REF, "lý do", payers)
+    # Họ đứng sau tên gọi cũng không được bỏ.
+    book = make_book(tmp_path, bank=(replace(OURS, memo="AN HOANG TT DON HANG"),))
+    with pytest.raises(ValueError, match="chép thiếu họ"):
+        book.check(REF, WRONG_REF, "lý do", {"FT5": "AN"})
 
 
-def test_agent_cannot_take_a_line_the_rules_already_linked(tmp_path):
+def test_agent_cannot_see_a_line_the_rules_already_linked(tmp_path):
     other = replace(ORDER, ref="DHZZZZZZZZ", customer="Lê Thị Vy")
     write_csv(tmp_path / "orders.csv", [ORDER, other])
     write_csv(tmp_path / "settlement.csv", [PAY, replace(PAY, txn_id="GW2", ref=other.ref)])
     write_csv(tmp_path / "bank.csv", [replace(OURS, memo="CTT DHZZZZZZZY")])
-    assert load_book(tmp_path, "unknown").claimed == {"FT5": other.ref}
-    assert load_book(tmp_path, "all").claimed == {}
-    with pytest.raises(ValueError, match="đã được gắn cho"):
-        load_book(tmp_path, "unknown").check(REF, WRONG_REF, "FT5", "lý do", "CTT", "yes")
+    book = load_book(tmp_path, "unknown")
+    assert book.unlinked == {}
+    # Giấu dòng đó khỏi agent không được làm luật đổi kết luận.
+    assert {p.ref: p.bank_id for p in by_rules(book.result)}[other.ref] == "FT5"
+    assert load_book(tmp_path, "all").unlinked.keys() == {"FT5"}
 
 
-def test_gemini_sees_choices_and_descriptions(tmp_path):
+def test_old_result_files_still_open(tmp_path):
+    old = {"ref": REF, "label": UNKNOWN, "bank_id": "", "reason": "r", "action": "a", "quote": "q"}
+    (tmp_path / "proposals.jsonl").write_text(json.dumps(old) + "\n", encoding="utf-8")
+    assert make_book(tmp_path).saved[REF].payers == {}
+
+
+def test_gemini_gets_a_schema_without_refs(tmp_path):
     async def tools():
         async with Client(build_server(make_book(tmp_path))) as client:
             return {t.name: declaration(t) for t in (await client.list_tools()).tools}
 
     schema = asyncio.run(tools())["propose"]["parameters"]
-    assert schema["properties"]["belongs"]["enum"] == ["yes", "no", "unsure"]
+    assert "$ref" not in json.dumps(schema)
     assert set(schema["properties"]["label"]["enum"]) == set(ACTIONS)
-    assert schema["required"] == ["ref", "quote", "belongs", "label", "reason"]
+    assert schema["required"] == ["ref", "payers", "label", "reason"]
+    item = schema["properties"]["payers"]["items"]
+    assert (item["type"], item["required"]) == ("object", ["line_id", "payer"])
 
 
 def fake_gemini(monkeypatch, *outcomes):

@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
-from .match import Case
+from .match import Case, Result
 from .models import (
     CUTOFF,
     DUPLICATE,
@@ -56,3 +56,7 @@ def classify(case: Case, unlinked: list[BankLine], cutoff: date = CUTOFF) -> Pre
     if pay.fee != contract_fee(pay.gross):
         return Prediction(case.ref, FEE_MISMATCH)
     return Prediction(case.ref, UNKNOWN)
+
+
+def by_rules(result: Result) -> list[Prediction]:
+    return [classify(case, result.unlinked) for case in result.cases]

@@ -1,9 +1,11 @@
 """Đề xuất của agent. Mọi đề xuất phải qua `check` rồi mới được lưu; lưu không phải là ghi sổ."""
 
 import json
-from dataclasses import asdict, dataclass
+import re
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
+from .baseline import looks_like
 from .match import Case, Result
 from .models import (
     ACTIONS,
@@ -15,8 +17,13 @@ from .models import (
     TIMING,
     UNKNOWN,
     WRONG_REF,
+    BankLine,
+    bank_name,
     contract_fee,
 )
+
+# Họ phổ biến, để phát hiện agent chép tên mà bỏ mất họ đứng cạnh.
+SURNAMES = set("NGUYEN TRAN LE PHAM HOANG HUYNH PHAN VU VO DANG BUI DO HO NGO DUONG LY".split())
 
 
 @dataclass(frozen=True)
@@ -26,40 +33,58 @@ class Proposal:
     bank_id: str
     reason: str
     action: str
-    quote: str = ""  # đoạn nội dung chuyển khoản mà agent dựa vào
-    belongs: str = ""  # theo agent, đoạn đó có phải của khách này không: yes, no, unsure
+    payers: dict[str, str] = field(default_factory=dict)  # tên agent đọc được ở từng dòng sao kê
+
+
+def is_due(case: Case) -> bool:
+    """Cổng đã đến hẹn chuyển tiền mà chưa thấy dòng sao kê nào mang mã đơn."""
+    payments = case.rows("payment")
+    single = case.order is not None and len(payments) == 1
+    return single and not case.bank and payments[0].payout <= CUTOFF
 
 
 def fits(case: Case, label: str) -> bool:
     """Số liệu của case có cho phép kết luận này không."""
     payments = case.rows("payment")
     complete = case.order is not None and len(payments) == 1
-    unpaid = complete and not case.bank
-    due = unpaid and payments[0].payout <= CUTOFF
     return {
         FEE_MISMATCH: complete and payments[0].fee != contract_fee(payments[0].gross),
-        TIMING: unpaid and not due,
+        TIMING: complete and not case.bank and payments[0].payout > CUTOFF,
         DUPLICATE: len(payments) > 1,
         REFUND_UNRECORDED: bool(case.order and case.order.status == "paid" and case.rows("refund")),
-        MISSING_RECORD: case.order is None or not payments or due,
-        WRONG_REF: due,
+        MISSING_RECORD: case.order is None or not payments or is_due(case),
+        WRONG_REF: is_due(case),
         UNKNOWN: True,
     }[label]
 
 
+def same_person(customer: str, payer: str) -> bool:
+    """Tên gọi phải có, và mọi phần còn lại của payer phải nằm trong tên khách."""
+    ours = bank_name(customer).split()
+    payer = re.sub(r"^[CAE] (?=\w)", "", bank_name(payer).strip())  # chị, anh, em
+    initials = re.findall(r"\b([A-Z])\.", payer)
+    words = re.findall(r"[A-Z]+", re.sub(r"\b[A-Z]\.", " ", payer))
+    return (
+        ours[-1] in words
+        and set(words) <= set(ours)
+        and all(any(name.startswith(i) for name in ours) for i in initials)
+    )
+
+
 class ProposalBook:
-    def __init__(self, result: Result, path: Path, claimed: dict[str, str] | None = None):
-        """claimed: các dòng sao kê đã có chủ, {mã dòng: mã đơn}."""
+    def __init__(self, result: Result, path: Path, linked: frozenset[str] = frozenset()):
+        """linked: các dòng sao kê luật đã gắn cho đơn khác, agent không thấy và không dùng được."""
         self.result = result
-        self.claimed = dict(claimed or {})
         self.cases = {c.ref: c for c in result.cases}
-        self.unlinked = {b.line_id: b for b in result.unlinked}
+        self.unlinked = {b.line_id: b for b in result.unlinked if b.line_id not in linked}
         self.path = path
         self.saved: dict[str, Proposal] = {}
+        self.claimed: dict[str, str] = {}  # dòng sao kê đã được đề xuất cho đơn nào
         # Đọc lại đề xuất cũ để chạy tiếp được khi bị ngắt giữa chừng.
         if path.exists():
+            known = {f.name for f in fields(Proposal)}
             for line in path.read_text(encoding="utf-8").splitlines():
-                old = Proposal(**json.loads(line))
+                old = Proposal(**{k: v for k, v in json.loads(line).items() if k in known})
                 if old.ref not in self.cases:
                     raise ValueError(f"{path} thuộc bộ dữ liệu khác, hãy xóa hoặc đổi tên file này")
                 self.remember(old)
@@ -69,9 +94,38 @@ class ProposalBook:
         if proposal.bank_id:
             self.claimed[proposal.bank_id] = proposal.ref
 
-    def check(
-        self, ref: str, label: str, bank_id: str, reason: str, quote: str = "", belongs: str = "no"
-    ) -> None:
+    def candidates(self, case: Case) -> list[BankLine]:
+        """Các dòng chưa có mã đơn, đúng ngày và đúng số tiền cổng đã chuyển."""
+        pay = case.rows("payment")[0]
+        due = (pay.payout, pay.net)
+        return [b for b in self.unlinked.values() if (b.booked, b.amount) == due]
+
+    def owned(self, case: Case, payers: dict[str, str]) -> list[str]:
+        """Từ tên agent đọc được, code quyết định dòng nào là tiền của khách này."""
+        lines = {b.line_id: b for b in self.candidates(case)}
+        if payers.keys() != lines.keys():
+            raise ValueError(
+                f"payers phải có đúng các dòng: {', '.join(lines) or 'không dòng nào'}"
+            )
+        for line_id, payer in payers.items():
+            memo, name = bank_name(lines[line_id].memo), bank_name(payer).strip()
+            if not name:
+                continue
+            found = re.search(rf"(?<!\w){re.escape(name)}(?!\w)", memo)
+            if not found:
+                raise ValueError(f"tên {payer!r} không có trong nội dung của {line_id}")
+            before, after = memo[: found.start()].split(), memo[found.end() :].split()
+            beside = {*before[-1:], *after[:1]}
+            if beside & SURNAMES or re.fullmatch(r"[A-Z]\.", "".join(before[-1:])):
+                raise ValueError(f"tên {payer!r} ở {line_id} chép thiếu họ hoặc tên đệm")
+        return [
+            i
+            for i, line in lines.items()
+            if looks_like(case.ref, line.memo) or same_person(case.order.customer, payers[i])
+        ]
+
+    def check(self, ref: str, label: str, reason: str, payers: dict[str, str]) -> str:
+        """Báo lỗi nếu đề xuất không đứng vững; trả về dòng sao kê được gắn, nếu có."""
         if ref not in self.cases:
             raise ValueError(f"{ref} không phải case đang mở")
         if ref in self.saved:
@@ -83,33 +137,26 @@ class ProposalBook:
         case = self.cases[ref]
         if not fits(case, label):
             raise ValueError(f"số liệu của {ref} không khớp với kết luận {label}")
-        # Kết luận phải đi theo bằng chứng: mô hình hay nhận ra tên người lạ mà vẫn gắn tiền.
-        if belongs != {WRONG_REF: "yes", MISSING_RECORD: "no"}.get(label, belongs):
+        if label == UNKNOWN or not is_due(case):
+            return ""
+        owned = self.owned(case, payers)
+        if not owned:
+            expected = MISSING_RECORD
+        elif len(owned) == 1 and owned[0] not in self.claimed:
+            expected = WRONG_REF
+        else:
+            expected = UNKNOWN
+        if label != expected:
             raise ValueError(
-                "belongs=yes thì chọn wrong_ref, belongs=no thì tiền là của người khác nên không "
-                "được chọn wrong_ref, không chắc thì chọn unknown"
+                f"theo tên đã chép, các dòng của khách {case.order.customer} là: "
+                f"{', '.join(owned) or 'không dòng nào'}, nên kết luận phải là {expected}. "
+                "Nếu chép sai tên thì chép lại"
             )
-        if label != WRONG_REF:
-            if bank_id:
-                raise ValueError("chỉ wrong_ref mới có bank_id")
-            return
-        line, pay = self.unlinked.get(bank_id), case.rows("payment")[0]
-        if line is None:
-            raise ValueError(f"không có dòng sao kê chưa gắn nào mang mã {bank_id!r}")
-        if (line.booked, line.amount) != (pay.payout, pay.net):
-            raise ValueError(f"{bank_id} khác ngày hoặc khác số tiền với khoản cổng đã chuyển")
-        if bank_id in self.claimed:
-            raise ValueError(f"{bank_id} đã được gắn cho {self.claimed[bank_id]}")
-        if not quote.strip() or quote.strip().upper() not in line.memo.upper():
-            raise ValueError(f"quote phải chép nguyên văn từ nội dung của {bank_id}")
+        return owned[0] if label == WRONG_REF else ""
 
-    def add(
-        self, ref: str, label: str, bank_id: str, reason: str, quote: str = "", belongs: str = "no"
-    ) -> Proposal:
-        self.check(ref, label, bank_id, reason, quote, belongs)
-        proposal = Proposal(
-            ref, label, bank_id, reason.strip(), ACTIONS[label], quote.strip(), belongs
-        )
+    def add(self, ref: str, label: str, reason: str, payers: dict[str, str]) -> Proposal:
+        bank_id = self.check(ref, label, reason, payers)
+        proposal = Proposal(ref, label, bank_id, reason.strip(), ACTIONS[label], payers)
         with self.path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(asdict(proposal), ensure_ascii=False) + "\n")
         self.remember(proposal)

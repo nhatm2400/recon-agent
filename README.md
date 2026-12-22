@@ -2,7 +2,7 @@
 
 Đối soát ba nguồn: đơn hàng, file quyết toán của cổng thanh toán và sao kê ngân hàng. Luật cố định khớp phần rõ ràng. Phần lệch do agent điều tra và đề xuất cách xử lý; chỉ khi con người duyệt thì hệ thống mới ghi sổ.
 
-**Trạng thái:** đã có agent và đo lần 1, chưa đạt mục tiêu. Chưa có bước duyệt, chưa ghi sổ.
+**Trạng thái:** đã có agent và đo hai lần, chưa đạt mục tiêu. Cách làm mới (mô hình đọc tên, code so tên) chưa đo với mô hình thật. Chưa có bước duyệt, chưa ghi sổ.
 
 | Bước | Nội dung | Trạng thái |
 |---|---|---|
@@ -62,7 +62,9 @@ case luật không giải được
 
 - MCP server không có công cụ ghi sổ và không đọc file đáp án.
 - Mỗi đề xuất phải khớp số liệu: gắn dòng tiền thì đúng ngày, đúng số tiền, dòng đó chưa thuộc đơn khác. Sai thì bị trả lại kèm lý do.
-- Agent phải chép nguyên văn đoạn nội dung chuyển khoản làm bằng chứng và nói đó có phải của khách này không, rồi mới kết luận. Kết luận trái với bằng chứng thì bị trả lại.
+- Mô hình chỉ đọc: chép tên người trong từng dòng sao kê tìm được. Code so tên đó với tên khách và quyết định dòng nào là tiền của khách. Kết luận trái với kết quả so tên thì bị trả lại.
+- Tên chép ra phải có thật trong nội dung chuyển khoản. Bỏ mất họ hoặc chữ viết tắt đứng cạnh thì phải chép lại, để `PHUC HOANG` không bị đọc thành `PHUC`.
+- So tên: tên gọi phải trùng, các chữ còn lại phải nằm trong tên khách, chữ viết tắt phải khớp. Hai dòng cùng của khách thì chuyển người xử lý.
 - Agent không lấy được dòng tiền mà luật đã gắn cho đơn khác.
 - Việc cần làm (gắn tiền, tra soát, hoàn khoản thừa...) do code chọn theo loại lệch, mô hình không tự nghĩ ra.
 - Sau 6 lượt chưa kết luận được thì case chuyển cho người xử lý.
@@ -89,13 +91,20 @@ Mục tiêu: đúng từ 95% nhóm khó và không gắn nhầm khoản nào.
 | Lần | Mô hình | Seed | Nhóm khó | Gắn nhầm tiền |
 |---|---|---|---|---|
 | 1 | gemini-3.5-flash-lite | 7 | 27/41 (65,9%) | 14 |
+| 2 | gemini-3.5-flash-lite | 11 | 39/45 (86,7%) | 4 |
+| 2 | gemini-3.5-flash-lite | 12 | 34/41 (82,9%) | 3 |
 
-Ở lần 1, cả 14 lần gắn nhầm đều là tiền của người lạ. Nhiều lần agent ghi rõ trong lý do rằng tên không khớp mà vẫn chọn `wrong_ref`, vì prompt định nghĩa nhãn này là "nội dung sai hoặc thiếu mã đơn", không nói tiền phải là của chính khách đó. Đã sửa định nghĩa và bắt agent nêu bằng chứng trước. Seed 7 đã dùng để tìm lỗi nên các lần sau đo trên seed khác.
+Ở lần 1, cả 14 lần gắn nhầm đều là tiền của người lạ. Nhiều lần agent ghi rõ trong lý do rằng tên không khớp mà vẫn chọn `wrong_ref`, vì prompt định nghĩa nhãn này là "nội dung sai hoặc thiếu mã đơn", không nói tiền phải là của chính khách đó. Đã sửa định nghĩa và bắt agent nêu bằng chứng trước.
+
+Ở lần 2, agent tự đánh giá khoản tiền có phải của khách không, và đánh giá sai cả hai chiều: nhận tiền của `HOANG T. PHUC` cho khách Vũ Thị Phúc, nhưng lại từ chối `C HA` của khách tên Hà. Trên cùng hai seed này, một luật so tên gọi và họ đúng 77/86 và không gắn nhầm khoản nào, tức là tốt hơn agent (73/86, gắn nhầm 7). Vì vậy việc so tên được chuyển sang code.
+
+Seed nào đã dùng để tìm lỗi thì không dùng để đo nữa. Lần sau đo trên seed 13 và 14.
 
 ## Giới hạn
 
 - Dữ liệu là giả và do cùng người viết luật sinh ra. Kết quả cho thấy bộ chấm và luật chạy đúng, không cho biết độ chính xác trên dữ liệu thật.
 - Trên dữ liệu giả này, một luật so tên khách đơn giản cũng giải được khoảng 88% nhóm khó (đo riêng trên 6 seed, không nằm trong repo). Agent phải hơn mức đó thì mới đáng dùng.
+- Nội dung chuyển khoản mơ hồ chỉ có 4 mẫu câu. Nếu viết sẵn danh sách từ của 4 mẫu này để đọc tên thì không cần mô hình cũng đúng hết. Muốn chứng minh mô hình có ích thì phải thêm nhiều cách viết hơn.
 - Tên khách và nội dung chuyển khoản được gửi tới Gemini. Dữ liệu ở đây là giả; với dữ liệu thật phải che hoặc dùng mô hình nội bộ.
 - Mỗi giao dịch ứng với một dòng sao kê. Nhiều cổng thật chuyển gộp một khoản cho cả ngày; trường hợp này chưa làm.
 - Tiền luôn về sau một ngày, chưa tính cuối tuần và ngày lễ.

@@ -6,7 +6,7 @@ from pathlib import Path
 from mcp import Client, StdioServerParameters
 
 from .agent import investigate, summary
-from .baseline import Prediction, classify
+from .baseline import Prediction, by_rules
 from .gemini import Gemini, LLMError
 from .generate import Generator
 from .models import UNKNOWN, Truth, read_csv
@@ -16,14 +16,10 @@ from .server import load_book, proposals_path
 SCOPES = {"unknown": "luật + agent", "all": "chỉ agent"}
 
 
-def by_rules(book) -> list[Prediction]:
-    return [classify(case, list(book.unlinked.values())) for case in book.cases.values()]
-
-
 def run(data: Path) -> None:
     truth = read_csv(data / "truth.csv", Truth)
     book = load_book(data, "unknown")
-    rules = by_rules(book)
+    rules = by_rules(book.result)
     print("## Chỉ luật\n")
     print(report(score(book.result, rules, truth)))
     for scope, title in SCOPES.items():
@@ -39,7 +35,7 @@ def run(data: Path) -> None:
 
 async def run_agent(data: Path, scope: str, limit: int | None) -> None:
     book = load_book(data, scope)
-    todo = sorted(p.ref for p in by_rules(book) if scope == "all" or p.label == UNKNOWN)
+    todo = sorted(p.ref for p in by_rules(book.result) if scope == "all" or p.label == UNKNOWN)
     todo = [ref for ref in todo if ref not in book.saved][:limit]
     if not todo:
         print("Không còn case nào cần xử lý")
