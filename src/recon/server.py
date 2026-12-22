@@ -28,16 +28,9 @@ def build_server(book: Book) -> MCPServer:
     def get_case(ref: str) -> dict[str, Any]:
         """Xem một đơn bị lệch: đơn hàng, quyết toán, sao kê, các khoản tiền có thể là của đơn này
         và kết luận hiện tại."""
-        case = book.cases.get(ref)
-        if case is None:
+        if ref not in book.cases:
             raise ToolError(f"{ref} không phải đơn đang bị lệch")
-        return {
-            "order": asdict(case.order) if case.order else None,
-            "settlement": [asdict(s) for s in case.settlement],
-            "bank": [asdict(b) for b in case.bank],
-            "possible_bank": [asdict(b) for b in book.result.by_money.get(case.due, [])],
-            "proposal": asdict(book.propose(ref)),
-        }
+        return {**book.facts(ref), "proposal": asdict(book.propose(ref))}
 
     @server.tool()
     def unread_lines() -> dict[str, Any]:

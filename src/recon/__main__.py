@@ -9,6 +9,7 @@ from .agent import read_names
 from .baseline import Prediction, by_names, by_rules
 from .gemini import Gemini, LLMError
 from .generate import Generator, from_memos
+from .ledger import Ledger
 from .models import Truth, read_csv
 from .proposals import Book
 from .score import is_right, report, score
@@ -53,6 +54,17 @@ def run_agent(data: Path) -> None:
     print(json.dumps({"model": llm.model} | asdict(usage)))
 
 
+def verify(data: Path) -> None:
+    ledger = Ledger(load_book(data, ""), data / "ledger.db")
+    problems, audit = ledger.verify(), ledger.audit()
+    print(f"{len(ledger.decisions())} quyết định, {len(audit)} dòng nhật ký")
+    if problems:
+        sys.exit("\n".join(problems))
+    print("Nhật ký nguyên vẹn, sổ khớp với nhật ký")
+    if audit:
+        print(f"Mã chốt (nên lưu ở nơi khác để đối chiếu): {audit[-1][-1]}")
+
+
 def main() -> None:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8")  # PowerShell mặc định không in được tiếng Việt
@@ -65,19 +77,22 @@ def main() -> None:
     score_ = sub.add_parser("run", help="khớp, phân loại và chấm điểm")
     score_.add_argument("--errors", action="store_true", help="in từng case agent làm sai")
     agent = sub.add_parser("agent", help="cho agent đọc dòng tiền chưa rõ (cần GEMINI_API_KEY)")
-    for p in (gen, score_, agent):
+    check = sub.add_parser("verify", help="kiểm nhật ký duyệt có bị sửa không")
+    for p in (gen, score_, agent, check):
         p.add_argument("--data", type=Path, default=Path("data"))
     args = parser.parse_args()
 
     try:
         if args.command == "generate":
-            if any(args.data.glob("*.jsonl")):
-                sys.exit(f"{args.data} đang có kết quả của agent, hãy dùng --data thư mục khác")
+            if any(args.data.glob("*.jsonl")) or any(args.data.glob("*.db")):
+                sys.exit(f"{args.data} đang có kết quả đọc hoặc sổ duyệt, hãy dùng thư mục khác")
             made = from_memos(args.memos) if args.memos else Generator(args.n, args.seed).run()
             made.save(args.data)
             print(f"Đã sinh {len(made.orders)} đơn hàng vào {args.data}")
         elif args.command == "run":
             run(args.data, args.errors)
+        elif args.command == "verify":
+            verify(args.data)
         else:
             run_agent(args.data)
     except LLMError as e:
