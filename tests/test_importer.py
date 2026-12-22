@@ -203,7 +203,13 @@ def test_lines_that_share_a_code_stay_apart(tmp_path):
 @pytest.mark.parametrize(
     ("name", "old", "new", "message"),
     [
-        ("nhap.toml", 'ref = "Mã đơn hàng"', 'ref = "Mã hóa đơn"', "hai cột tên Mã hóa đơn"),
+        (
+            "nhap.toml",
+            'ref = "Mã đơn hàng"',
+            'ref = "Mã đơn"',
+            "tên Mã đơn. File có: STT, Mã đơn hàng",
+        ),
+        ("nhap.toml", 'customer = "Khách hàng"', "customer =", "nhap.toml: .*line 8"),
         ("nhap.toml", 'customer = "Khách hàng"', "", "phần orders: thiếu customer"),
         ("nhap.toml", "customer =", "khach =", "phần orders: không có trường khach"),
         ("nhap.toml", "[bank]", "[ngan-hang]", "không có trường ngan-hang"),
@@ -226,6 +232,13 @@ def test_lines_that_share_a_code_stay_apart(tmp_path):
 def test_bad_files_stop_with_the_place_and_the_reason(tmp_path, name, old, new, message):
     with pytest.raises(ValueError, match=message):
         example(tmp_path, (name, old, new))
+
+
+def test_a_header_may_take_two_rows(tmp_path):
+    old = "Ngày giao dịch;Số tham chiếu;Ghi nợ;Ghi có;Số dư;Nội dung\n"
+    new = "Ngày giao dịch;Số tham chiếu;Số tiền;;Số dư;Nội dung\n;;Ghi nợ;Ghi có;;\n"
+    found = example(tmp_path / "a", ("sao-ke.csv", old, new)).bank
+    assert found == example(tmp_path / "b").bank
 
 
 def test_the_same_line_twice_is_refused(tmp_path):

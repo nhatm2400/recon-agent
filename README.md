@@ -70,7 +70,7 @@ memo = "Nội dung"
 
 - Nhận file CSV UTF-8, ngăn cách bằng dấu phẩy, chấm phẩy hoặc tab. File Excel thì chọn Save As, kiểu CSV UTF-8. Phía trên dòng tiêu đề có tên ngân hàng, số tài khoản cũng được.
 - Đọc được `05/11/2026 09:14`, `2026-11-05`, `1.250.000 đ`, `1,250,000.00`, `(50,000)`. Ngày luôn đứng trước tháng.
-- Mã đơn dạng nào cũng được, như `DH-2041`, `SP/26/0001` hay `#1001`. Khách ghi `dh2041` hay `DH 2041` vẫn nhận ra.
+- Mã đơn dạng nào cũng được, như `DH-2041`, `SP/26/0001` hay `#1001`. Khách ghi `dh2041` hay `DH 2041` vẫn nhận ra, trừ mã ngắn hơn 5 ký tự thì phải viết liền.
 - Chữ trong file như "Đã thanh toán", "Thu hộ" được khai một lần trong `values`. Gặp chữ chưa khai thì dừng và chỉ ra file nào, dòng nào, chứ không đoán.
 - Đơn nhiều món ghi thành nhiều dòng thì chỉ tính một lần. Dòng tổng cộng, đơn thu hộ và đơn chưa thanh toán được bỏ qua, có in ra số dòng để kiểm lại.
 - Có cột số dư thì từng dòng được cộng thử. Nhờ vậy file thiếu dòng, hay ghép nhầm cột tiền vào với cột tiền ra, sẽ bị phát hiện ngay.

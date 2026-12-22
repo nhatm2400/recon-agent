@@ -10,7 +10,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterator
 from datetime import date
 from decimal import Decimal
-from itertools import pairwise
+from itertools import pairwise, zip_longest
 from pathlib import Path
 
 from .models import TRANSFER, BankLine, Order, Settlement, write_csv
@@ -68,18 +68,21 @@ def table(path: Path, columns: dict[str, str]) -> Iterator[tuple[int, dict[str, 
     except UnicodeDecodeError:
         raise ValueError(f"{path.name}: hãy mở bằng Excel rồi lưu thành kiểu CSV UTF-8") from None
     names = {field: tidy(name).casefold() for field, name in columns.items()}
-    least, at = list(columns.values()), {}
+    closest, at = (list(columns.values()), []), {}
     for mark in ",;\t":
-        rows = csv.reader(io.StringIO(text), delimiter=mark, strict=True)
+        rows, above = csv.reader(io.StringIO(text), delimiter=mark, strict=True), []
         try:
             for row in rows:
                 if at:
                     cells = {field: tidy("".join(row[i : i + 1])) for field, i in at.items()}
                     yield rows.line_num, cells
                     continue
-                heads = [tidy(cell).casefold() for cell in row]
+                # Tiêu đề có khi gồm hai hàng: "Số tiền" ở trên, "Nợ" và "Có" ở dưới.
+                cells = [tidy(cell) for cell in row]
+                titles = [low or high for low, high in zip_longest(cells, above, fillvalue="")]
+                heads, above = [title.casefold() for title in titles], cells
                 missing = [columns[f] for f, name in names.items() if heads.count(name) != 1]
-                least = min(least, missing, key=len)
+                closest = min(closest, (missing, titles), key=lambda found: len(found[0]))
                 if not missing:
                     at = {field: heads.index(name) for field, name in names.items()}
         except csv.Error:
@@ -87,7 +90,8 @@ def table(path: Path, columns: dict[str, str]) -> Iterator[tuple[int, dict[str, 
                 raise ValueError(f"{path.name} dòng {rows.line_num}: sai dấu ngoặc kép") from None
         if at:
             return
-    raise ValueError(f"{path.name}: không có, hoặc có hai cột tên {', '.join(least)}")
+    missing, titles = (", ".join(filter(None, found)) for found in closest)
+    raise ValueError(f"{path.name}: không có, hoặc có hai cột tên {missing}. File có: {titles}")
 
 
 def check(where: str, given: set[str], needed: str, extra: str = "") -> None:
@@ -110,7 +114,10 @@ class Importer:
     """Đọc xong thì có orders, settlement, bank; dòng bị bỏ nằm ở skipped, theo file và lý do."""
 
     def __init__(self, path: Path):
-        config = tomllib.loads(path.read_text(encoding="utf-8-sig"), parse_float=Decimal)
+        try:
+            config = tomllib.loads(path.read_text(encoding="utf-8-sig"), parse_float=Decimal)
+        except ValueError as e:
+            raise ValueError(f"{path.name}: {e}") from None
         check(path.name, config.keys(), "orders bank", "settlement fees")
         self.folder, self.config, self.fees = path.parent, config, {}
         for name, rate in config.get("fees", {}).items():
