@@ -109,6 +109,12 @@ def test_server_runs_as_a_separate_process(tmp_path):
 
 
 def test_command_line_from_data_to_score(tmp_path, monkeypatch, capsys):
+    class NoQuota:
+        model = "gia"
+
+        def __call__(self, system, contents, tools):
+            raise gemini.LLMError("đã hết quota trong ngày")
+
     class EmptyReader:
         model = "gia"
 
@@ -121,10 +127,13 @@ def test_command_line_from_data_to_score(tmp_path, monkeypatch, capsys):
         cli.main()
         return capsys.readouterr().out
 
-    monkeypatch.setattr(cli, "Gemini", EmptyReader)
     monkeypatch.setattr(sys.stdout, "reconfigure", lambda **_: None, raising=False)
     monkeypatch.setattr(sys.stderr, "reconfigure", lambda **_: None, raising=False)
     recon("generate", "--n", "2000")
+    monkeypatch.setattr(cli, "Gemini", NoQuota)
+    with pytest.raises(SystemExit, match="hết quota trong ngày\nChạy lại lệnh này"):
+        recon("agent")
+    monkeypatch.setattr(cli, "Gemini", EmptyReader)
     assert '"model": "gia"' in recon("agent")
     assert "Không còn dòng nào" in recon("agent")
     out = recon("run", "--errors")

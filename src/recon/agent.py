@@ -74,22 +74,32 @@ async def call(client: Client, name: str, args: dict) -> tuple[bool, str]:
 
 
 async def read_names(book: Book, llm: LLM, report: Callable[[str], None] = print) -> Usage:
-    usage, start = Usage(), time.monotonic()
+    usage, error = Usage(), None
     async with Client(build_server(book)) as client:
-        tools = [declaration(t) for t in (await client.list_tools()).tools]
-        submit = [t for t in tools if t["name"] == "submit_names"]
-        while book.unread():
-            _, text = await call(client, "unread_lines", {})
-            batch = [line["line_id"] for line in json.loads(text)["lines"]]
-            await read_batch(client, llm, submit, text, usage)
-            for line_id in batch:
-                if line_id not in book.readings:  # đọc mãi không hợp lệ thì để người xem
-                    book.save(Reading(line_id=line_id, names=[], payee="", suspicious=False))
-                    usage.unreadable += 1
-            usage.lines += len(batch)
-            usage.seconds = time.monotonic() - start
-            report(f"Đã đọc {usage.lines} dòng, còn {len(book.unread())}")
+        try:
+            await read_all(client, book, llm, usage, report)
+        except Exception as e:  # để lọt ra khỏi khối này thì lỗi bị bọc thành ExceptionGroup
+            error = e
+    if error:
+        raise error
     return usage
+
+
+async def read_all(client: Client, book: Book, llm: LLM, usage: Usage, report: Callable) -> None:
+    start = time.monotonic()
+    tools = [declaration(t) for t in (await client.list_tools()).tools]
+    submit = [t for t in tools if t["name"] == "submit_names"]
+    while book.unread():
+        _, text = await call(client, "unread_lines", {})
+        batch = [line["line_id"] for line in json.loads(text)["lines"]]
+        await read_batch(client, llm, submit, text, usage)
+        for line_id in batch:
+            if line_id not in book.readings:  # đọc mãi không hợp lệ thì để người xem
+                book.save(Reading(line_id=line_id, names=[], payee="", suspicious=False))
+                usage.unreadable += 1
+        usage.lines += len(batch)
+        usage.seconds = time.monotonic() - start
+        report(f"Đã đọc {usage.lines} dòng, còn {len(book.unread())}")
 
 
 async def read_batch(client: Client, llm: LLM, tools: list[dict], text: str, usage: Usage) -> None:
