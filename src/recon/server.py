@@ -9,7 +9,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from .match import reconcile
-from .models import BankLine, Order, Settlement, read_csv
+from .models import BankLine, Carried, Order, Settlement, read_csv
 from .proposals import Book, Reading
 
 BATCH = 20
@@ -17,7 +17,16 @@ BATCH = 20
 
 def load_book(data: Path, model: str) -> Book:
     files = (("orders", Order), ("settlement", Settlement), ("bank", BankLine))
-    result = reconcile(*(read_csv(data / f"{f}.csv", c) for f, c in files))
+    orders, settlement, bank = (read_csv(data / f"{name}.csv", row) for name, row in files)
+    carried = Carried.load(data)
+    twice = {o.ref for o in orders} & {o.ref for o in carried.orders}
+    twice |= {s.txn_id for s in settlement} & {s.txn_id for s in carried.settlement}
+    if twice:
+        raise ValueError(f"{min(twice)} vừa có ở kỳ này vừa được chuyển từ kỳ trước sang")
+    if not bank:
+        raise ValueError("bank.csv không có dòng nào nên không biết sao kê có đến ngày nào")
+    cutoff = max(line.booked for line in bank)
+    result = reconcile(orders, settlement, bank, cutoff, carried)
     return Book(result, data / f"names-{model}.jsonl")
 
 

@@ -12,7 +12,6 @@ from .match import Case, Result, wrong_fees
 from .models import (
     AMOUNT_MISMATCH,
     BATCH_MISMATCH,
-    CUTOFF,
     DUPLICATE,
     FEE_MISMATCH,
     KINDS,
@@ -303,7 +302,7 @@ class Book:
         found = [] if rule.label == UNKNOWN else [(rule.label, rule.bank_id)]
         if case.unpaid:
             found += [(WRONG_REF, b.line_id) for b in self.result.near(case)]
-            found.append((absent(case), ""))
+            found.append((absent(case, self.result.cutoff), ""))
         elif not found:
             found = [(kind, "") for kind in KINDS if kind != WRONG_REF]
         return [*dict.fromkeys(found), (OK, "")]
@@ -380,7 +379,8 @@ class Book:
             found = "; ".join(map(self.quote, unclear))
             return UNKNOWN, "", f"Tiền đúng ngày, đúng số nhưng chưa rõ của ai: {found}."
         found = "; ".join(map(self.quote, lines))
-        return absent(case), "", f"Tiền đúng ngày, đúng số đều của người khác: {found}."
+        reason = f"Tiền đúng ngày, đúng số đều của người khác: {found}."
+        return absent(case, self.result.cutoff), "", reason
 
     def explain(self, case: Case, kind: str, rule: Prediction) -> str:
         """Lý do của luật cho từng lỗi, viết cho người duyệt."""
@@ -418,7 +418,8 @@ class Book:
             return "Đơn ghi đã thanh toán nhưng cổng không có giao dịch."
         first, last = order.pay_days[0], order.pay_days[-1]
         if kind == TIMING:
-            return f"Tiền còn có thể về đến {last:%d/%m}, sao kê mới có đến {CUTOFF:%d/%m}."
+            cutoff = self.result.cutoff
+            return f"Tiền còn có thể về đến {last:%d/%m}, sao kê mới có đến {cutoff:%d/%m}."
         return (
             f"Đơn ghi khách đã chuyển khoản nhưng từ {first:%d/%m} đến {last:%d/%m} không có khoản "
             f"{money(order.amount)} nào chưa rõ chủ."
@@ -428,7 +429,7 @@ class Book:
         batch = self.batch_total(case)
         promised = f"Cổng báo chuyển {money(batch['net'])} ngày {batch['payout']:%d/%m}"
         if kind == TIMING:
-            return f"{promised}, sau ngày chốt {CUTOFF:%d/%m}."
+            return f"{promised}, sau ngày chốt {self.result.cutoff:%d/%m}."
         if kind != BATCH_MISMATCH:
             return f"{promised}, sao kê không có."
         received = sum(b.amount for b in case.bank)

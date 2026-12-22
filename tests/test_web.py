@@ -5,10 +5,9 @@ import pytest
 from starlette.testclient import TestClient
 from test_ledger import make_ledger
 from test_proposals import OTHER_ORDER
-from test_recon import BATCH, GATE, ORDER, PAID, PAY, PAYOUT, REF, REFUND
+from test_recon import BATCH, GATE, ORDER, PAID, PAY, PAYOUT, REF, REFUND, match
 
 from recon.ledger import Ledger
-from recon.match import reconcile
 from recon.models import ACTIONS, FEE_MISMATCH, MISSING_RECORD, WRONG_REF
 from recon.proposals import Book
 from recon.web import PAGE, build_app
@@ -26,7 +25,7 @@ def client(tmp_path):
 def gateway(tmp_path, orders, *more, **change):
     """Trang duyệt cho các đơn trả qua cổng, mỗi đơn một giao dịch bị sửa theo `change`."""
     rows = [replace(PAY, txn_id=f"GW{o.ref}", ref=o.ref, **change) for o in orders]
-    book = Book(reconcile(orders, [*rows, *more], []), tmp_path / "names-x.jsonl")
+    book = Book(match(orders, [*rows, *more], []), tmp_path / "names-x.jsonl")
     return browser(Ledger(book, tmp_path / "ledger.db"))
 
 
@@ -143,7 +142,7 @@ def test_proposals_based_on_the_model_are_left_out_of_a_group(client):
 def test_a_decision_on_old_data_must_be_made_again(tmp_path, orders, bank, gone):
     ledger = make_ledger(tmp_path)
     decide(browser(ledger), pick(browser(ledger)))
-    book = Book(reconcile(orders, [], bank), tmp_path / "names-y.jsonl")
+    book = Book(match(orders, [], bank), tmp_path / "names-y.jsonl")
     client = browser(Ledger(book, tmp_path / "ledger.db"))
 
     found = client.get("/api/cases", params={"group": "changed"}).json()
@@ -172,7 +171,7 @@ def test_batches_and_orders_inside_them(tmp_path):
     other = replace(GATE, ref="DHXXXXXXXX", amount=100_000)
     back = replace(REFUND, gross=-1_000, net=-1_000)
     small = replace(PAY, txn_id="GW3", ref=other.ref, gross=100_000, fee=2_200, net=97_800)
-    result = reconcile([GATE, other], [PAY, back, small], [replace(PAYOUT, amount=488_000)])
+    result = match([GATE, other], [PAY, back, small], [replace(PAYOUT, amount=488_000)])
     client = browser(Ledger(Book(result, tmp_path / "names-x.jsonl"), tmp_path / "ledger.db"))
     batch = client.get(f"/api/cases/{BATCH}").json()
     assert (batch["batch"]["count"], batch["amount"]) == (3, 585_800)

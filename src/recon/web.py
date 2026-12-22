@@ -109,13 +109,6 @@ def build_app(
         for ref, c in book.cases.items()
     }
 
-    def decided() -> tuple[dict[str, Decision], dict[str, Decision]]:
-        """Quyết định còn hiệu lực, và quyết định phải duyệt lại vì số liệu gốc đã đổi."""
-        good, changed = {}, {}
-        for ref, decision in ledger.decisions().items():
-            (changed if ledger.stale(decision) else good)[ref] = decision
-        return good, changed
-
     def row(ref: str, decision: Decision | None) -> dict:
         case = book.cases.get(ref)
         if case is None:  # duyệt xong thì dữ liệu đổi, nay đơn không còn lệch hoặc không còn nữa
@@ -123,6 +116,7 @@ def build_app(
         return {
             **asdict(proposals[ref]),
             "customer": case.order.customer if case.order else "",
+            "carried": case.carried,
             "batch": book.batch_total(case) if case.is_batch else None,
             "amount": amount(ref),
             "by_model": by_model(ref),
@@ -146,7 +140,7 @@ def build_app(
         return [Choice(p.ref, p.label, p.bank_id, "", ledger.digest(p.ref)) for p in sure]
 
     def cases(request: Request) -> Response:
-        ask, (good, changed) = request.query_params, decided()
+        ask, (good, changed) = request.query_params, ledger.split()
         decisions = good | changed
         groups, group = waiting(decisions), ask.get("group", "")
         closed = {
@@ -166,6 +160,7 @@ def build_app(
                 "done": len(good),
                 "changed": len(changed),
                 "notice": notice,
+                "cutoff": book.result.cutoff,
                 "total": len(refs),
                 "rows": [row(ref, decisions.get(ref)) for ref in refs[:shown]],
                 "sure": {
@@ -240,19 +235,19 @@ def build_app(
         return Json({"total": len(lines), "problems": ledger.verify(), "lines": latest})
 
     def totals(request: Request) -> Response:
-        decisions, _ = decided()
+        decisions, _ = ledger.split()
         loose = summary.unclaimed(decisions)
         unclaimed = {"count": len(loose), "amount": sum(b.amount for b in loose)}
         return Json({**summary.report(decisions), "unclaimed": unclaimed})
 
     def unclaimed(request: Request) -> Response:
-        lines = summary.unclaimed(decided()[0])
+        lines = summary.unclaimed(ledger.split()[0])
         rows = ((b.line_id, b.booked, b.amount, b.memo) for b in lines)
         return csv_file("tien-vao-chua-ro.csv", UNCLAIMED, rows)
 
     def export(request: Request) -> Response:
         rows = []
-        for d in decided()[0].values():  # số liệu đã đổi thì phải duyệt lại mới được làm theo
+        for d in ledger.split()[0].values():  # số liệu đã đổi thì phải duyệt lại mới được làm theo
             found = book.cases[d.ref].order
             action = "Không phải lỗi" if d.label == OK else ". ".join(actions_for(d.label))
             customer = found.customer if found else ""

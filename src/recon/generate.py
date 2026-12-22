@@ -2,23 +2,23 @@
 
 import csv
 import random
+from calendar import monthrange
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 
 from .baseline import by_rules
-from .match import reconcile
+from .match import Result, reconcile
 from .memos import Memo, by_bank, with_ref, write
 from .models import (
     AMOUNT_MISMATCH,
     BATCH_MISMATCH,
-    CUTOFF,
     DUPLICATE,
     FEE_MISMATCH,
     MISSING_RECORD,
     OK,
-    PERIOD_START,
     REFUND_MISSING,
     REFUND_UNRECORDED,
     TIMING,
@@ -26,6 +26,7 @@ from .models import (
     UNKNOWN,
     WRONG_REF,
     BankLine,
+    Carried,
     Order,
     Settlement,
     Truth,
@@ -36,6 +37,7 @@ from .models import (
     write_csv,
 )
 
+START = date(2026, 11, 1)  # ngày đầu của kỳ đầu tiên, mỗi kỳ là một tháng
 # Bỏ I, O, 0, 1 để mã dễ đọc.
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 # Giá lặp lại nhiều như ngoài đời, nên khớp chỉ theo số tiền sẽ sai.
@@ -78,11 +80,16 @@ TRANSFER_RATES = {
     RETURNED: 0.003,
     TOGETHER: 0.006,
 }
+# Đơn cuối kỳ trước mà tiền về ở kỳ này.
+LATE_RATES = {WRONG_REF: 0.2, MISSING_RECORD: 0.1, OK: 0.7}
 
 
 class Generator:
-    def __init__(self, n: int, seed: int):
+    def __init__(self, n: int, seed: int, start: date = START):
         self.n = n
+        self.start = start
+        self.cutoff = start.replace(day=monthrange(start.year, start.month)[1])
+        self.carried = Carried([], [])
         self.rng = random.Random(seed)
         self.orders: list[Order] = []
         self.settlement: list[Settlement] = []
@@ -126,7 +133,7 @@ class Generator:
 
     def book(self, booked: date, amount: int, memo: str) -> list[str]:
         """Ghi một dòng sao kê, trả về mã dòng; sau ngày chốt thì sao kê chưa có."""
-        if booked > CUTOFF:
+        if booked > self.cutoff:
             return []
         line = BankLine(self.new_id("FT", 10), booked, amount, memo)
         self.bank.append(line)
@@ -140,24 +147,28 @@ class Generator:
     def add_order(self) -> None:
         rng = self.rng
         ref, customer, amount = self.new_id("DH", 8), self.customer(), rng.choice(self.prices)
-        day = PERIOD_START + timedelta(days=rng.randrange((CUTOFF - PERIOD_START).days + 1))
+        day = self.start + timedelta(days=rng.randrange(self.cutoff.day))
         channel = self.pick(SHARES)
         rates = TRANSFER_RATES if channel == TRANSFER else GATEWAY_RATES
         event = OK
-        if day <= CUTOFF - timedelta(days=5):  # chừa đủ ngày để tiền về và để hoàn tiền
+        if day <= self.cutoff - timedelta(days=5):  # chừa đủ ngày để tiền về và để hoàn tiền
             event = self.pick({**rates, OK: 1 - sum(rates.values())})
         status = "refunded" if event in (REFUNDED, REFUND_MISSING) else "paid"
         order = Order(ref, day, customer, amount, channel, status)
         self.orders.append(order)
         if event == TOGETHER:
             self.pay_together(order)
-            return
-        pay = self.pay_by_transfer if channel == TRANSFER else self.pay_by_gateway
+        else:
+            self.pay(order, event)
+
+    def pay(self, order: Order, event: str) -> None:
+        by_transfer = order.channel == TRANSFER
+        pay = self.pay_by_transfer if by_transfer else self.pay_by_gateway
         lines = pay(order, set(event.split("+")))
         label = OK if event in (REFUNDED, RETURNED) else event
-        if channel == TRANSFER and label == OK and not lines:  # khách trả sau ngày chốt
+        if by_transfer and label == OK and not lines:  # khách trả sau ngày chốt
             label = TIMING
-        self.truth.append(Truth(ref, label, False, tuple(lines)))
+        self.truth.append(Truth(order.ref, label, False, tuple(lines)))
 
     def refund_of(self, order: Order, events: set[str]) -> int:
         if events & {REFUNDED, RETURNED}:
@@ -179,8 +190,10 @@ class Generator:
 
     def pay_by_transfer(self, order: Order, events: set[str]) -> list[str]:
         """Trả về các dòng sao kê của đơn này."""
-        day = order.created + timedelta(days=self.pick(LAGS))
-        if MISSING_RECORD in events or day > CUTOFF:
+        # Đơn kỳ trước chuyển sang thì tiền chỉ có thể về từ đầu kỳ này.
+        early = (self.start - order.created).days
+        day = order.created + timedelta(days=self.pick({i: LAGS[i] for i in LAGS if i >= early}))
+        if MISSING_RECORD in events or day > self.cutoff:
             self.wait(order)
             return []
         amount = order.amount + (self.off(order.amount) if AMOUNT_MISMATCH in events else 0)
@@ -237,7 +250,7 @@ class Generator:
 
     def lose_order(self) -> None:
         """Cổng có giao dịch mà bên bán không có đơn."""
-        day = PERIOD_START + timedelta(days=self.rng.randrange(25))
+        day = self.start + timedelta(days=self.rng.randrange(25))
         channel = self.rng.choice([c for c in SHARES if c != TRANSFER])
         order = Order(self.new_id("DH", 8), day, "", self.rng.choice(self.prices), channel, "paid")
         self.settle(order, "payment", day, order.amount, contract_fee(order.amount, channel))
@@ -246,16 +259,16 @@ class Generator:
     def pay_batches(self) -> None:
         """Cổng chuyển mỗi lô một khoản. Vài lô bị chuyển thiếu, vài lô không thấy về."""
         rows = defaultdict(list)
-        for row in self.settlement:
+        for row in (*self.carried.settlement, *self.settlement):
             rows[row.batch_id].append(row)
-        due = [batch for batch in rows if rows[batch][0].payout <= CUTOFF]
+        due = [batch for batch in rows if rows[batch][0].payout <= self.cutoff]
         self.rng.shuffle(due)
         short, lost = (max(1, round(len(due) * rate)) if due else 0 for rate in (0.05, 0.03))
         labels = dict.fromkeys(due[:short], BATCH_MISMATCH)
         labels |= dict.fromkeys(due[short : short + lost], MISSING_RECORD)
         for batch, found in rows.items():
             total, payout = sum(s.net for s in found), found[0].payout
-            label = labels.get(batch, OK if payout <= CUTOFF else TIMING)
+            label = labels.get(batch, OK if payout <= self.cutoff else TIMING)
             if label == BATCH_MISMATCH:  # cổng bỏ sót một giao dịch, hoặc tự trừ phí chuyển khoản
                 left_out = self.rng.choice([s.net for s in found if s.net > 0])
                 total -= left_out if self.rng.random() < 0.6 else 5_500
@@ -275,7 +288,8 @@ class Generator:
     def set_trap(self, order: Order) -> None:
         """Thêm khoản tiền trùng ngày, trùng số nhưng của người khác, đọc kỹ thì phân biệt được."""
         rng, customer = self.rng, order.customer
-        key = rng.choice([day for day in order.pay_days if day <= CUTOFF]), order.amount
+        days = [day for day in order.pay_days if self.start <= day <= self.cutoff]
+        key = rng.choice(days), order.amount
         while True:
             person = self.stranger(customer)
             other = customer if rng.random() < 0.3 else self.someone_else(customer)
@@ -304,7 +318,17 @@ class Generator:
             label = UNKNOWN  # có dòng không rõ của ai, hoặc nhiều dòng cùng khớp
         return Truth(truth.ref, label, True, truth.bank_ids)
 
+    def result(self) -> Result:
+        return reconcile(self.orders, self.settlement, self.bank, self.cutoff, self.carried)
+
+    def close(self) -> None:
+        """Sao kê phải có đến ngày chốt, vì khi đọc file thì dòng cuối cho biết ngày này."""
+        if all(line.booked < self.cutoff for line in self.bank):
+            self.book(self.cutoff, -11_000, "PHI QUAN LY TAI KHOAN")
+
     def run(self) -> "Generator":
+        for order in self.carried.orders:
+            self.pay(order, self.pick(LATE_RATES))
         while len(self.orders) < self.n:
             self.add_order()
         for _ in range(self.n // 1000):
@@ -315,7 +339,7 @@ class Generator:
             if truth.ref in waiting and not truth.bank_ids and self.rng.random() < 0.5:
                 self.set_trap(waiting[truth.ref])
         # Đơn mà luật tìm ra đúng dòng tiền thì coi như xong. Phần còn lại mới phải đọc nội dung.
-        rules = {p.ref: p for p in by_rules(reconcile(self.orders, self.settlement, self.bank))}
+        rules = {p.ref: p for p in by_rules(self.result())}
         solved = set()
         for truth in self.truth:
             if truth.ref in waiting and truth.bank_ids == (rules[truth.ref].bank_id,):
@@ -325,22 +349,43 @@ class Generator:
                 self.truth[i] = self.answer(truth, waiting[truth.ref], solved)
         # Sao kê thật luôn lẫn giao dịch không liên quan đến đơn hàng.
         for _ in range(self.n // 50):
-            day = PERIOD_START + timedelta(days=self.rng.randrange(30))
+            day = self.start + timedelta(days=self.rng.randrange(30))
             memo, sign = self.rng.choice(
                 (("PHI QUAN LY TAI KHOAN", -1), ("LAI TIEN GUI", 1), ("CHI LUONG NHAN VIEN", -1))
             )
             self.book(day, sign * self.rng.randrange(10_000, 5_000_000), memo)
+        self.close()
         # Xáo trộn để thứ tự dòng không làm lộ đáp án.
         for rows in (self.orders, self.settlement, self.bank, self.truth):
             self.rng.shuffle(rows)
         return self
 
+    def next(self) -> "Generator":
+        """Kỳ kế tiếp, chờ tiếp các khoản mà kỳ này chưa thấy tiền về."""
+        late = {t.ref for t in self.truth if t.label == TIMING}
+        made = Generator(self.n, self.rng.randrange(2**32), self.cutoff + timedelta(days=1))
+        # Dùng chung mã đã cấp, và lô tiền có thể gồm giao dịch của cả hai kỳ.
+        made.used, made.batches = self.used, self.batches
+        made.carried = Carried(
+            [o for o in (*self.carried.orders, *self.orders) if o.ref in late],
+            [s for s in (*self.carried.settlement, *self.settlement) if s.batch_id in late],
+        )
+        return made
+
     def save(self, out: Path) -> None:
-        out.mkdir(parents=True, exist_ok=True)
+        self.carried.save(out)
         write_csv(out / "orders.csv", self.orders, Order)
         write_csv(out / "settlement.csv", self.settlement, Settlement)
         write_csv(out / "bank.csv", self.bank, BankLine)
         write_csv(out / "truth.csv", self.truth, Truth)
+
+
+def periods(n: int, seed: int, count: int) -> Iterator[Generator]:
+    """Các kỳ liền nhau."""
+    made = Generator(n, seed).run()
+    yield made
+    for _ in range(count - 1):
+        yield (made := made.next().run())
 
 
 def from_memos(path: Path) -> Generator:
@@ -349,10 +394,11 @@ def from_memos(path: Path) -> Generator:
     with path.open(encoding="utf-8", newline="") as f:
         for i, row in enumerate(csv.DictReader(f)):
             # Mỗi đơn một số tiền riêng, để chỉ còn việc đọc tên.
-            day, amount = PERIOD_START + timedelta(days=i % 28), 100_000 + i * 1_000
+            day, amount = g.start + timedelta(days=i % 28), 100_000 + i * 1_000
             order = Order(g.new_id("DH", 8), day, row["customer"], amount, TRANSFER, "paid")
             g.orders.append(order)
             lines, answer = g.book(day, amount, row["memo"]), row["answer"]
             ours = tuple(lines) if answer == WRONG_REF else ()
             g.truth.append(Truth(order.ref, answer, True, ours))
+    g.close()
     return g

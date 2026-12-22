@@ -3,10 +3,9 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from test_recon import ORDER, PAID, REF
+from test_recon import ORDER, PAID, REF, match
 
 from recon.baseline import by_names
-from recon.match import reconcile
 from recon.models import MISSING_RECORD, UNKNOWN, WRONG_REF
 from recon.proposals import Book, Reading, cut_short, is_clear, same_person
 
@@ -16,7 +15,7 @@ OTHER_ORDER = replace(ORDER, ref="DHZZZZZZZZ", customer="Trần Thị An")
 def make_book(tmp_path, *memos, orders=(ORDER,), settlement=()):
     """Mỗi nội dung là một dòng tiền đúng ngày, đúng số của đơn: FT0, FT1..."""
     bank = [replace(PAID, line_id=f"FT{i}", memo=m) for i, m in enumerate(memos)]
-    return Book(reconcile(list(orders), list(settlement), bank), tmp_path / "names-x.jsonl")
+    return Book(match(list(orders), list(settlement), bank), tmp_path / "names-x.jsonl")
 
 
 def read(book, line_id, payee, helper="", suspicious=False):
