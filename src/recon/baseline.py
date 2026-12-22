@@ -47,7 +47,7 @@ def split_memo(memo: str) -> tuple[str, str]:
 def signed_by(customer: str, memo: str) -> bool:
     """Người gửi ghi đủ họ tên khách và không có dấu hiệu trả hộ."""
     name, text = bank_name(customer), bank_name(split_memo(memo)[0])
-    return name in text and not FOR_SOMEONE.search(text.replace(name, ""))
+    return bool(name) and name in text and not FOR_SOMEONE.search(text.replace(name, ""))
 
 
 def classify(case: Case, result: Result) -> Prediction:
@@ -85,9 +85,9 @@ def by_names(result: Result) -> list[Prediction]:
     found = {p.ref: p for p in by_rules(result)}
     taken = {p.bank_id for p in found.values()}
     for case in result.cases:
-        if found[case.ref].label != UNKNOWN or not case.due:
+        name = bank_name(case.order.customer) if case.due else ""
+        if found[case.ref].label != UNKNOWN or not name.strip():
             continue
-        name = bank_name(case.order.customer)
         ho, given = name.split()[0], name.split()[-1]
         ours = []
         for line in result.by_money[case.due]:

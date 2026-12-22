@@ -217,7 +217,7 @@ class Book:
     def belongs(self, line_id: str, customer: str) -> bool | None:
         """Dòng tiền này có phải của khách này không; None là không đủ căn cứ để nói."""
         reading, (text, holder) = self.readings[line_id], self.lines[line_id]
-        if reading.suspicious:
+        if reading.suspicious or not customer.strip():
             return None
         ours, name = bank_name(customer) == bank_name(holder), reading.payee
         if name in TITLES and not titled(text, name):

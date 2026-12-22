@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from test_recon import D2, ORDER, PAY, REF
 
+from recon.baseline import by_names
 from recon.match import reconcile
 from recon.models import MISSING_RECORD, UNKNOWN, WRONG_REF, BankLine
 from recon.proposals import Book, Reading, cut_short, is_clear, same_person
@@ -223,6 +224,13 @@ def test_code_concludes_from_the_names(tmp_path, memos, names, label, bank_id):
         assert read(book, f"FT{i}", name) == ""
     proposal = book.propose(REF)
     assert (proposal.label, proposal.bank_id) == (label, bank_id)
+
+
+def test_an_order_without_a_customer_name_needs_a_person(tmp_path):
+    book = make_book(tmp_path, "C VY CK", orders=(replace(ORDER, customer=""),))
+    read(book, "FT0", "VY")
+    assert book.propose(REF).label == UNKNOWN
+    assert [p.label for p in by_names(book.result)] == [UNKNOWN]
 
 
 def test_payment_that_fits_two_customers_needs_a_person(tmp_path):
