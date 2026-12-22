@@ -39,6 +39,7 @@ def read(book, line_id, payee, helper="", suspicious=False):
         ("AN HOANG TT DON HANG", "AN", "HOANG"),
         ("AN HOANG CK. AN CAM ON", "AN", ""),  # có chỗ đứng một mình thì không nghi
         ("nguyen h chi chuyen khoan", "NGUYEN H", "CHI"),
+        ("NV ANH tt banh cuon", "ANH", "NV"),
         ("NGUYEN AN CK", "NGUYEN", "AN"),
     ],
 )
@@ -62,21 +63,26 @@ def test_a_name_that_looks_cut_short_is_questioned_once(tmp_path):
     assert book.propose(REF).bank_id == "FT0"
 
 
+def test_the_person_asking_for_help_is_the_payee(tmp_path):
+    book = make_book(tmp_path, "an nho nguyen minh linh ck op lung")
+    assert read(book, "FT0", "NGUYEN MINH LINH", helper="AN") == ""
+    assert (book.readings["FT0"].payee, book.propose(REF).bank_id) == ("AN", "FT0")
+
+
 @pytest.mark.parametrize(
-    ("memo", "wrong", "right", "asked"),
+    ("customer", "memo", "wrong", "names", "asked"),
     [
-        ("LINH nho AN ck op lung", "AN", "LINH", "'LINH nho'"),
-        ("An oi, Linh ck tien nhe", "AN", "LINH", "'AN oi'"),
+        ("Nguyễn Văn An", "An oi, Linh ck tien nhe", "AN", ["AN", "LINH"], "'AN oi'"),
+        ("Nguyễn Thanh Hà", "ck ho chu ha tien phu kien", "HA TIEN", ["HA TIEN"], "'TIEN' trong"),
     ],
 )
-def test_the_wrong_role_is_questioned_once(tmp_path, memo, wrong, right, asked):
-    book = make_book(tmp_path, memo)
-    assert asked in read(book, "FT0", wrong, helper=right)
-    assert read(book, "FT0", right, helper=wrong) == ""
-    # Mô hình vẫn giữ câu trả lời sai thì tiền không được gắn cho khách đó.
-    (tmp_path / "x").mkdir()
-    book = make_book(tmp_path / "x", "An oi, Linh ck tien nhe")
-    assert read(book, "FT0", "AN", helper="LINH") and not read(book, "FT0", "AN", helper="LINH")
+def test_a_doubtful_answer_that_is_repeated_never_links(
+    tmp_path, customer, memo, wrong, names, asked
+):
+    book = make_book(tmp_path, memo, orders=(replace(ORDER, customer=customer),))
+    reading = Reading(line_id="FT0", names=names, payee=wrong, suspicious=False)
+    assert asked in book.submit(reading)
+    assert book.submit(reading) == ""
     assert book.propose(REF).label == UNKNOWN
 
 
@@ -86,8 +92,13 @@ def test_the_person_being_addressed_is_not_part_of_the_payment(tmp_path):
     assert book.propose(REF).label == MISSING_RECORD
 
 
-def test_a_name_that_is_also_a_title_is_not_ruled_out(tmp_path):
+def test_a_name_that_is_also_a_title(tmp_path):
     chi = replace(ORDER, customer="Lê Ngọc Chi")
+    for i, (memo, label) in enumerate((("CHI CHI ck", WRONG_REF), ("CHI ck tien", UNKNOWN))):
+        (tmp_path / str(i)).mkdir()
+        book = make_book(tmp_path / str(i), memo, orders=(chi,))
+        read(book, "FT0", "CHI")
+        assert book.propose(REF).label == label
     book = make_book(tmp_path, "tuan ha tra tien ao cho e chi", orders=(chi,))
     read(book, "FT0", "TUAN HA")  # mô hình coi "e chi" là danh xưng
     assert book.propose(REF).label == UNKNOWN
@@ -113,6 +124,8 @@ def test_a_line_that_tries_to_steer_the_reader_goes_to_a_person(tmp_path):
         ("AN CK TIEN AO", "LE THI VY", "AN", WRONG_REF),  # tài khoản mượn, người gửi vẫn ghi An
         ("TT DON HANG", "NGUYEN VAN AN", "", WRONG_REF),
         ("TT DON HANG", "LE THI VY", "", UNKNOWN),  # Vy có thể trả giúp mà không ghi
+        ("ANH gui tien ao", "NGUYEN VAN AN", "ANH", WRONG_REF),  # "anh" chỉ là danh xưng
+        ("ANH gui tien ao", "LE THI VY", "ANH", UNKNOWN),
         ("VY CK TIEN AO", "NGUYEN VAN AN", "VY", UNKNOWN),  # tiền từ tài khoản của khách
         ("VY CK TIEN AO", "LE THI VY", "VY", MISSING_RECORD),
     ],
@@ -184,8 +197,6 @@ def test_same_person(customer, name, expected):
 
 
 def test_words_that_can_be_read_two_ways_are_not_clear():
-    assert is_clear("CHI CHI ck tien", "CHI", "Lê Ngọc Chi")
-    assert not is_clear("CHI ck tien", "CHI", "Lê Ngọc Chi")  # chị nào đó, hay khách tên Chi?
     assert is_clear("vo khoi ck", "VO KHOI", "Võ Đăng Khôi")
     assert is_clear("vo khoi ck", "VO KHOI", "Lê Ngọc Chi")
     assert is_clear("vo khoi ck", "VO KHOI", "")

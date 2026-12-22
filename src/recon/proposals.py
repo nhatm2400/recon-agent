@@ -55,6 +55,8 @@ def missing_part(before: str, after: str) -> str:
             return ""
         if word in SURNAMES | MIDDLE_NAMES or (len(word) == 1 and word not in TITLES):
             return word
+        if len(word) == 2 and not set(word) & set("AEIOUY") and word not in TITLES:
+            return word  # "NV ANH": hai chữ viết tắt dính nhau
     return ""
 
 
@@ -83,11 +85,13 @@ def is_clear(memo: str, name: str, customer: str) -> bool:
     text, ours = bank_name(memo), bank_name(customer).split()
     if before("OI", memo, name):
         return False  # gọi người nhận tiền thì không phải khách
-    if ours and ours[0] != "VO" and re.search(rf"\bVO {ours[-1]}\b", text):
-        return False  # "vo Trang": vợ của Trang hay người tên Võ Trang?
-    if name in TITLES:  # "chi ck tien": chị nào đó hay khách tên Chi?
-        return bool(re.search(rf"\b({'|'.join(TITLES)}) {name}\b", text))
-    return True
+    # "vo Trang": vợ của Trang hay người tên Võ Trang?
+    return not (ours and ours[0] != "VO" and re.search(rf"\bVO {ours[-1]}\b", text))
+
+
+def titled(memo: str, word: str) -> bool:
+    """Chữ này có đứng sau danh xưng không, như "chi Chi ck tien"."""
+    return bool(re.search(rf"\b({'|'.join(TITLES)}) {word}\b", bank_name(memo)))
 
 
 def same_person(customer: str, name: str) -> bool:
@@ -170,6 +174,8 @@ class Book:
             for name in names:
                 if not spots(text, name):
                     return f"'{name}' không có trong nội dung, phải chép nguyên văn, đúng thứ tự"
+                if len(names) > 1 and before("NHO", text, name):
+                    payee = name  # "SON nho HA ck": Hà chuyển giúp, tiền là của Sơn
             if payee and payee not in names:
                 return f"payee '{payee}' phải là một trong names"
             if (doubt := self.doubt(text, names, payee)) and self.doubted.get(line_id) != payee:
@@ -182,11 +188,10 @@ class Book:
         """Câu hỏi lại khi kết quả đọc có vẻ sót; rỗng nếu không có gì đáng ngờ."""
         if names and not payee:
             return f"có tên {', '.join(names)} mà chưa có payee, khoản này trả cho ai?"
-        for name in names:
-            if name != payee and before("NHO", text, name):
-                return f"'{name} nho' là {name} nhờ chuyển giúp, có phải khoản này trả cho {name}?"
         if payee and before("OI", text, payee):
             return f"'{payee} oi' là gọi người nhận tiền, có phải người khác mới là khách?"
+        if payee.endswith(" TIEN"):
+            return f"chữ 'TIEN' trong '{payee}' là tên người, hay là tiền trả cho món hàng?"
         if payee and (missing := cut_short(text, payee)):
             return f"chữ '{missing}' đứng cạnh '{payee}' có thuộc tên người này không?"
         return ""
@@ -215,6 +220,8 @@ class Book:
         if reading.suspicious:
             return None
         ours, name = bank_name(customer) == bank_name(holder), reading.payee
+        if name in TITLES and not titled(text, name):
+            name = ""  # "chi ck tien": chị nào đó, chưa chắc là người tên Chi
         if not name:
             return ours or None  # không ghi tên thì chỉ tin khi chủ tài khoản chính là khách
         if holder and same_person(holder, name):
@@ -225,10 +232,11 @@ class Book:
             return True
         # Khách có mặt trong giao dịch nhưng tiền lại ghi cho người khác, hoặc nội dung chỉ ghi họ.
         others = [n for n in reading.names if not before("OI", text, n)]  # trừ người được gọi
+        others.append(name.removesuffix(" TIEN"))  # "HA TIEN": Hà Tiên, hay tiền của Hà?
         named = any(same_person(customer, other) for other in others)
         ten = bank_name(customer).split()[-1]
-        if ten in TITLES:  # "cho e chi": mô hình coi là danh xưng, nhưng có thể là khách tên Chi
-            named |= is_clear(text, ten, customer)
+        if ten in TITLES and titled(text, ten):
+            named = True  # "cho e chi": mô hình coi là danh xưng, nhưng có thể là khách tên Chi
         return None if ours or named or name in bank_name(customer).split() else False
 
     def quote(self, line_id: str) -> str:
