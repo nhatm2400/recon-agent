@@ -72,7 +72,9 @@ balance = "Số dư"
 memo = "Nội dung"
 ```
 
-- Nhận file CSV UTF-8, ngăn cách bằng dấu phẩy, chấm phẩy hoặc tab. File Excel thì chọn Save As, kiểu CSV UTF-8. Phía trên dòng tiêu đề có tên ngân hàng, số tài khoản cũng được.
+- Nhận file Excel `.xlsx`, và CSV UTF-8 ngăn cách bằng dấu phẩy, chấm phẩy hoặc tab. File `.xls` đời cũ hay có mật khẩu thì mở bằng Excel rồi lưu lại. Phía trên dòng tiêu đề có tên ngân hàng, số tài khoản cũng được.
+- File Excel nhiều trang thì chương trình tự tìm trang có đủ các cột. Hai trang cùng có đủ thì dừng để bạn gộp lại, tránh bỏ sót một trang.
+- Excel hay tự rút gọn mã dài thành `1.23457E+11`, hoặc đảo ngày với tháng ở một phần của cột. Gặp hai kiểu này thì dừng và chỉ ra dòng nào.
 - Đọc được `05/11/2026 09:14`, `2026-11-05`, `1.250.000 đ`, `1,250,000.00`, `(50,000)`. Ngày luôn đứng trước tháng.
 - Mã đơn dạng nào cũng được, như `DH-2041`, `SP/26/0001` hay `#1001`. Khách ghi `dh2041` hay `DH 2041` vẫn nhận ra, trừ mã ngắn hơn 5 ký tự thì phải viết liền.
 - Chữ trong file như "Đã thanh toán", "Thu hộ" được khai một lần trong `values`. Gặp chữ chưa khai thì dừng và chỉ ra file nào, dòng nào, chứ không đoán.
@@ -271,7 +273,7 @@ Dòng thứ hai cho biết phần code phía sau mô hình không tự gây lỗ
 | 500.000 | 11 đến 14 giây | 626 MB | 24.658 | 236 |
 | 1.000.000 | 24 đến 28 giây | 1,2 GB | 49.197 | 435 |
 
-Phần chậm nhất là gọi mô hình, nên những nội dung giống hệt nhau chỉ được hỏi một lần. Lệnh `import` đọc file xuất của 500.000 đơn mất khoảng 23 giây.
+Phần chậm nhất là gọi mô hình, nên những nội dung giống hệt nhau chỉ được hỏi một lần. Lệnh `import` đọc file xuất của 500.000 đơn mất khoảng 23 giây với CSV. File Excel chậm hơn, mỗi 100.000 dòng thêm khoảng 6 giây.
 
 ### Đường đi tới kết quả này
 
