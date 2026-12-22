@@ -5,7 +5,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 
-from .match import Case, Result, makes_sense, wrong_fees
+from .match import Case, Result, makes_sense, split_memo, wrong_fees
 from .models import (
     AMOUNT_MISMATCH,
     BATCH_MISMATCH,
@@ -31,14 +31,6 @@ class Prediction:
     ref: str
     label: str
     bank_id: str = ""  # với wrong_ref: dòng sao kê được cho là của đơn này
-
-
-def split_memo(memo: str) -> tuple[str, str]:
-    """Tách phần người gửi tự viết và tên chủ tài khoản do ngân hàng tự thêm (rỗng nếu không có)."""
-    memo = re.sub(r" - Ma GD ACSP/ \d+$", "", memo)
-    if found := re.match(r"(?:MBVCB\.\d+\.\d+\.)?(.*)\.CT tu \d+ (.+?) toi ", memo):
-        return found[1], found[2]
-    return memo, ""
 
 
 def signed_by(customer: str, memo: str) -> bool:

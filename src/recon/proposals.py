@@ -7,8 +7,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from .baseline import SURNAMES, Prediction, absent, by_rules, split_memo
-from .match import Case, Result, wrong_fees
+from .baseline import SURNAMES, Prediction, absent, by_rules
+from .match import Case, Result, split_memo, wrong_fees
 from .models import (
     AMOUNT_MISMATCH,
     BATCH_MISMATCH,

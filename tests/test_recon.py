@@ -1,6 +1,8 @@
+import re
 import shutil
 from dataclasses import replace
 from datetime import date, timedelta
+from itertools import cycle
 from pathlib import Path
 
 import pytest
@@ -220,10 +222,40 @@ def test_order_codes_of_any_shape_are_found_in_the_memo(ref, memo):
 
 @pytest.mark.parametrize(
     ("ref", "memo"),
-    [("A-1", "size A 1 cai"), ("DH-2041", "DH 20411"), ("DHAB2041", "DHAB 2041")],
+    [
+        ("A-1", "size A 1 cai"),
+        ("DH-2041", "DH 20411"),
+        ("DHAB2041", "DHAB 2041"),
+        (
+            "705901",
+            "MBVCB.7054342510.705901.ck ao.CT tu 99 LE VAN AN toi 1",
+        ),  # số do ngân hàng thêm
+    ],
 )
 def test_loose_words_are_not_an_order_code(ref, memo):
     assert labels([replace(ORDER, ref=ref)], [], [replace(PAID, memo=memo)]) != {ref: OK}
+
+
+@pytest.mark.parametrize("style", ["DH-{}", "#{}", "SP/26/{}", "{}"])
+def test_other_code_styles_never_lose_or_misplace_a_payment(style):
+    """Đổi mã đơn của cả bộ dữ liệu sang kiểu khác, khách ghi mã theo nhiều cách."""
+    g = Generator(3000, 0).run()
+    refs = sorted({o.ref for o in g.orders} | {s.ref for s in g.settlement})
+    new = {ref: style.format(100_000 + 37 * i) for i, ref in enumerate(refs)}
+    apart, joined = (lambda c: re.sub(r"\W", " ", c)), (lambda c: re.sub(r"\W", "", c))
+    ways = cycle([str, str.lower, apart, joined])
+
+    def rewrite(memo):
+        return re.sub("DH[A-Z0-9]{8}", lambda m: next(ways)(new.get(m[0], m[0])), memo)
+
+    result = match(
+        [replace(o, ref=new[o.ref]) for o in g.orders],
+        [replace(s, ref=new[s.ref]) for s in g.settlement],
+        [replace(b, memo=rewrite(b.memo)) for b in g.bank],
+        cutoff=g.cutoff,
+    )
+    s = score(result, by_rules(result), [replace(t, ref=new.get(t.ref, t.ref)) for t in g.truth])
+    assert (s["false_matches"], s["false_alarms"], s["wrong_links"]) == ([], [], [])
 
 
 def test_numbered_codes_are_never_guessed():

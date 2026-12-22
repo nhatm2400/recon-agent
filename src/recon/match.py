@@ -96,7 +96,8 @@ class Result:
         shapes = {(len(code), code[0], code[1]) for code in waiting}
         found = defaultdict(list)
         for line in self.unlinked:
-            likely = (c for c in codes(line.memo, shapes) if not forms.isdisjoint(one_off(c)))
+            text = split_memo(line.memo)[0]
+            likely = (c for c in codes(text, shapes) if not forms.isdisjoint(one_off(c)))
             for code in {self.closest(c) for c in likely} & waiting.keys():
                 found[waiting[code]].append(line)
         return found
@@ -111,6 +112,14 @@ class Result:
         forms = (code[:i] + letter + code[i + 1 :] for i in range(len(code)) for letter in LETTERS)
         found = {form for form in forms if form in self.known}
         return found.pop() if len(found) == 1 else ""
+
+
+def split_memo(memo: str) -> tuple[str, str]:
+    """Tách phần người gửi tự viết và tên chủ tài khoản do ngân hàng tự thêm (rỗng nếu không có)."""
+    memo = re.sub(r" - Ma GD ACSP/ \d+$", "", memo)
+    if found := re.match(r"(?:MBVCB\.\d+\.\d+\.)?(.*)\.CT tu \d+ (.+?) toi ", memo):
+        return found[1], found[2]
+    return memo, ""
 
 
 def one_off(code: str) -> list[str]:
@@ -230,7 +239,8 @@ def reconcile(
     dashed = (case.ref for case in known.values() if not case.ref.isalnum())
     pieces = max((len(re.findall(r"[^\W_]+", ref)) for ref in dashed), default=1)
     for line in bank:
-        named = mentions(line.memo, known, sizes, pieces)
+        # Số tài khoản và số giao dịch ngân hàng thêm vào có thể trùng với một mã đơn toàn chữ số.
+        named = mentions(split_memo(line.memo)[0], known, sizes, pieces)
         parts = shares(line, named)
         for case, part in zip(named, parts or [line] * len(named), strict=True):
             (case.bank if parts else case.shared).append(part)
