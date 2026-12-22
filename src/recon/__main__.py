@@ -18,7 +18,7 @@ from .models import UNKNOWN, Truth, read_csv
 from .proposals import Book, money
 from .public import per_visitor
 from .score import is_right, report, score
-from .server import load_book
+from .server import build_desk, load_book
 from .web import build_app
 
 READINGS = Path(__file__).parents[2] / "eval" / "readings"
@@ -97,8 +97,8 @@ def open_ledger(data: Path, reader: str) -> Ledger:
     # Không chỉ định thì dùng kết quả đọc mới nhất.
     found = max(data.glob("names-*.jsonl"), key=lambda p: p.stat().st_mtime, default=Path("-"))
     book = load_book(data, reader or found.stem.removeprefix("names-"))
-    if book.unread():
-        print(f"Còn {len(book.unread())} dòng chưa đọc, các đơn liên quan sẽ chờ người quyết định")
+    if left := len(book.unread()):  # không in ra stdout vì lệnh mcp dùng stdout để trả lời
+        print(f"Còn {left} dòng chưa đọc, các đơn liên quan chờ người quyết định", file=sys.stderr)
     return Ledger(book, data / "ledger.db")
 
 
@@ -152,15 +152,16 @@ def main() -> None:
     agent = sub.add_parser("agent", help="cho agent đọc dòng tiền chưa rõ (cần GEMINI_API_KEY)")
     check = sub.add_parser("verify", help="kiểm nhật ký duyệt có bị sửa không")
     web = sub.add_parser("web", help="mở giao diện duyệt trên máy")
+    desk = sub.add_parser("mcp", help="cho trợ lý AI như Claude Desktop hỏi về kỳ này, chỉ xem")
     late = sub.add_parser("carry", help="chuyển các khoản chưa thấy tiền về sang kỳ sau")
     late.add_argument("--to", type=Path, required=True, help="thư mục dữ liệu của kỳ sau")
-    for p in (web, late):
+    for p in (web, desk, late):
         p.add_argument("--reader", default="", help="dùng kết quả đọc của mô hình nào")
     show = sub.add_parser("demo", help="mở giao diện trên dữ liệu mẫu, không cần khóa")
     show.add_argument("--public", action="store_true", help="mở cho mọi người, mỗi người một sổ")
     for p in (web, show):
         p.add_argument("--port", type=int, default=8000)
-    for p in (gen, own, score_, agent, check, web, late, show):
+    for p in (gen, own, score_, agent, check, web, desk, late, show):
         p.add_argument("--data", type=Path, default=Path("data-demo" if p is show else "data"))
     args = parser.parse_args()
 
@@ -181,6 +182,8 @@ def main() -> None:
             verify(args.data)
         elif args.command == "web":
             serve(args.data, args.reader, args.port)
+        elif args.command == "mcp":
+            build_desk(open_ledger(args.data, args.reader)).run()
         elif args.command == "carry":
             carry(args.data, args.reader, args.to)
         elif args.command == "demo":

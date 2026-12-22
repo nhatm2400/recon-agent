@@ -188,6 +188,26 @@ python -m recon web --data data/2026-12
 - Một đơn có mặt ở cả hai kỳ, ví dụ quên thay file của tháng trước, thì chương trình dừng chứ không cộng hai lần.
 - Đã kiểm trên 24 chuỗi bốn tháng liền (480.000 đơn): khoản mang sang đúng với đáp án và bảng tổng kết khớp ở mọi tháng, với điều kiện mọi tên đều được đọc đúng.
 
+### Hỏi bằng trợ lý AI
+
+`python -m recon mcp` là một MCP server, để trợ lý AI trên máy bạn trả lời những câu như "tháng này lệch nhiều nhất ở đâu?", "khoản nào cần xử lý trước?". Trong Claude Desktop, vào Settings, tab Developer, bấm Edit Config, thêm đoạn dưới rồi khởi động lại ứng dụng:
+
+```json
+{
+  "mcpServers": {
+    "recon": {
+      "command": "C:\\recon-agent\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "recon", "mcp", "--data", "C:\\recon-agent\\data-demo"]
+    }
+  }
+}
+```
+
+- Trợ lý chỉ có ba công cụ để xem: tổng kết kỳ, danh sách mục lệch, số liệu của một mục. Muốn ghi sổ thì vẫn phải có người bấm duyệt trên giao diện.
+- Dòng tiền có dấu hiệu gài câu lệnh thì trợ lý không thấy nội dung, chỉ thấy lời nhắc xem trên giao diện.
+- Trợ lý thấy tên khách và số tiền, nên với dữ liệu thật phải xem nơi cung cấp trợ lý giữ dữ liệu ra sao.
+- Đã kiểm bằng MCP client trong test, chưa thử trong Claude Desktop.
+
 ## Dữ liệu và cách chấm
 
 Có hai bộ, cả hai đều là dữ liệu giả:
@@ -309,7 +329,7 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 | `src/recon/summary.py` | Tổng kết kỳ, tiền vào chưa đơn nào nhận |
 | `src/recon/web.py`, `src/recon/page/` | Giao diện duyệt |
 | `src/recon/public.py` | Bản chạy thử công khai, mỗi trình duyệt một sổ |
-| `src/recon/server.py` | MCP server cho agent |
+| `src/recon/server.py` | Hai MCP server: cho agent đọc tên, và cho trợ lý AI hỏi về một kỳ |
 | `src/recon/agent.py` | Vòng lặp của agent và prompt |
 | `src/recon/gemini.py` | Gọi Gemini qua REST |
 | `src/recon/score.py` | Chấm điểm |

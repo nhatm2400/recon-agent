@@ -86,12 +86,6 @@ def build_app(
     claimed = {p.bank_id: p.ref for p in proposals.values() if p.bank_id}
     batches = {c.ref: c for c in (*book.result.matched, *book.result.cases) if c.is_batch}
 
-    def amount(ref: str) -> int:
-        case = book.cases[ref]
-        if case.is_batch:
-            return book.batch_total(case)["net"]
-        return case.order.amount if case.order else case.settlement[0].gross
-
     def batch_of(ref: str) -> dict:
         """Lô tiền chứa giao dịch của một đơn: đã về ngân hàng chưa, có lệch không."""
         case = batches[ref]
@@ -103,9 +97,9 @@ def build_app(
         return book.rules[ref].label == UNKNOWN
 
     # Khoản lớn xếp trước.
-    order = sorted(proposals, key=lambda ref: (-amount(ref), ref))
+    order = sorted(proposals, key=lambda ref: (-book.amount(ref), ref))
     search = {
-        ref: f"{ref} {bank_name(c.order.customer) if c.order else ''} {amount(ref)}"
+        ref: f"{ref} {bank_name(c.order.customer) if c.order else ''} {book.amount(ref)}"
         for ref, c in book.cases.items()
     }
 
@@ -118,7 +112,7 @@ def build_app(
             "customer": case.order.customer if case.order else "",
             "carried": case.carried,
             "batch": book.batch_total(case) if case.is_batch else None,
-            "amount": amount(ref),
+            "amount": book.amount(ref),
             "by_model": by_model(ref),
             "digest": ledger.digest(ref),
             "decision": decision and asdict(decision),
@@ -165,7 +159,7 @@ def build_app(
                 "rows": [row(ref, decisions.get(ref)) for ref in refs[:shown]],
                 "sure": {
                     "count": len(sure),
-                    "amount": sum(amount(c.ref) for c in sure),
+                    "amount": sum(book.amount(c.ref) for c in sure),
                     "seal": seal(sure),
                 },
             }
@@ -249,7 +243,7 @@ def build_app(
             found = book.cases[d.ref].order
             action = "Không phải lỗi" if d.label == OK else ". ".join(actions_for(d.label))
             customer = found.customer if found else ""
-            cells = (d.ref, customer, amount(d.ref), d.label, action, d.bank_id)
+            cells = (d.ref, customer, book.amount(d.ref), d.label, action, d.bank_id)
             rows.append((*cells, d.actor, d.at, d.note))
         return csv_file("da-duyet.csv", DECIDED, rows)
 

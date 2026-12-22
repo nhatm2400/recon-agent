@@ -285,6 +285,12 @@ class Book:
             "possible_bank": [asdict(b) for b in self.result.near(case)],
         }
 
+    def amount(self, ref: str) -> int:
+        case = self.cases[ref]
+        if case.is_batch:
+            return self.batch_total(case)["net"]
+        return case.order.amount if case.order else case.settlement[0].gross
+
     def batch_total(self, case: Case) -> dict:
         rows = case.settlement
         total, first = sum(s.net for s in rows), rows[0]
