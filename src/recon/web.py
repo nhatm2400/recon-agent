@@ -4,6 +4,7 @@ import csv
 import hashlib
 import io
 import json
+import re
 from collections.abc import Iterable
 from dataclasses import asdict
 from pathlib import Path
@@ -25,6 +26,7 @@ from .summary import Summary
 
 PAGE = Path(__file__).parent / "page"
 SHOWN = 50, 1000  # số mục một lần xem: mặc định và tối đa
+FOUND = 20  # số dòng sao kê tối đa cho một lần tìm
 MAX_BODY = 1_000_000  # byte, đủ cho vài nghìn quyết định một lần gửi
 SEVERAL = "several"  # đơn có nhiều lỗi
 GROUPS = (UNKNOWN, SEVERAL, *reversed(KINDS))
@@ -78,6 +80,16 @@ def seal(choices: list[Choice]) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def links(decisions: dict[str, Decision]) -> dict[str, str]:
+    """Mỗi dòng tiền đã được gắn cho đơn nào."""
+    return {d.bank_id: d.ref for d in decisions.values() if d.bank_id}
+
+
+def wanted(find: str, text: str) -> bool:
+    """Số tiền gõ kiểu "1.250.000 đ" hay "1250000" đều tìm được."""
+    return find in text or re.sub(r"[.,\s]|D$", "", find) in text.split()
+
+
 def build_app(
     ledger: Ledger, hosts: tuple[str, ...] = ("127.0.0.1", "localhost"), notice: str = ""
 ) -> Starlette:
@@ -102,6 +114,7 @@ def build_app(
         ref: f"{ref} {bank_name(c.order.customer) if c.order else ''} {book.amount(ref)}"
         for ref, c in book.cases.items()
     }
+    texts = {b.line_id: f"{b.line_id} {bank_name(b.memo)} {b.amount}" for b in book.result.unlinked}
 
     def row(ref: str, decision: Decision | None) -> dict:
         case = book.cases.get(ref)
@@ -143,7 +156,7 @@ def build_app(
         }
         refs, sure = closed.get(group) or groups.get(group, []), []
         if find := bank_name(ask.get("q", "")).strip():
-            refs = [ref for ref in order if find in search[ref]]
+            refs = [ref for ref in order if wanted(find, search[ref])]
         elif group in groups:
             sure = by_rules(refs)
         take = ask.get("take", "")
@@ -165,14 +178,46 @@ def build_app(
             }
         )
 
+    def lines(request: Request) -> Response:
+        """Các khoản chưa rõ của ai để người duyệt tự gắn. Không gõ gì thì tìm theo đúng số tiền."""
+        ref, find = request.path_params["ref"], bank_name(request.query_params.get("q", "")).strip()
+        if ref not in book.cases:
+            raise HTTPException(404, f"{ref} không phải đơn hay lô đang bị lệch")
+        case, due, linked = book.cases[ref], book.amount(ref), links(ledger.decisions())
+        day = case.settlement[0].payout if case.is_batch else case.order and case.order.created
+        shown = book.result.possible(case)
+        found = [
+            line
+            for line in book.result.unlinked
+            if (wanted(find, texts[line.line_id]) if find else line.amount == due)
+            and book.linking(ref, line.line_id)
+            and line not in shown
+        ]
+        found.sort(key=lambda b: (b.amount != due, abs(b.booked - day), b.line_id))
+        rows = [
+            {
+                **asdict(line),
+                "label": book.linking(ref, line.line_id),
+                "bank_id": line.line_id,
+                "digest": ledger.digest(ref, line.line_id),
+                "linked_to": linked.get(line.line_id, ""),
+                "claimed_by": claimed.get(line.line_id, ""),
+            }
+            for line in found[:FOUND]
+        ]
+        return Json({"total": len(found), "rows": rows})
+
     def case(request: Request) -> Response:
         ref, decisions = request.path_params["ref"], ledger.decisions()
         if ref not in book.cases:
             if ref in decisions:
                 return Json(row(ref, decisions[ref]))
             raise HTTPException(404, f"{ref} không phải đơn hay lô đang bị lệch")
-        linked = {d.bank_id: d.ref for d in decisions.values() if d.bank_id}
-        facts = book.facts(ref)
+        linked, facts, done = links(decisions), book.facts(ref), decisions.get(ref)
+        # Khoản người duyệt tự tìm thì không nằm trong các khoản có thể là của đơn.
+        if done and (line := book.result.by_id.get(done.bank_id)):
+            if line not in book.result.possible(book.cases[ref]):
+                facts["possible_bank"].append(asdict(line))
         for line in facts["possible_bank"]:
             line_id = line["line_id"]
             reading = book.readings.get(line_id)
@@ -182,8 +227,9 @@ def build_app(
         ours = {} if facts["batch"] else {s["batch_id"]: None for s in facts["settlement"]}
         return Json(
             {
-                **row(ref, decisions.get(ref)),
+                **row(ref, done),
                 "facts": facts,
+                "waiting": book.waits(ref),
                 "batches": [batch_of(batch) for batch in ours],
                 "options": [
                     {"label": label, "bank_id": bank_id, "actions": actions_for(label)}
@@ -262,6 +308,7 @@ def build_app(
             Route("/", index),
             Route("/api/cases", cases),
             Route("/api/cases/{ref:path}", case),
+            Route("/api/lines/{ref:path}", lines),
             Route("/api/decide", decide, methods=["POST"]),
             Route("/api/decide-group", decide_group, methods=["POST"]),
             Route("/api/undo", undo, methods=["POST"]),

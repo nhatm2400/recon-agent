@@ -70,7 +70,8 @@ def chain(before: str, row: Iterable) -> str:
 class Ledger:
     def __init__(self, book: Book, path: Path):
         self.book, self.path = book, path
-        self.digests: dict[str, str] = {}  # số liệu của một kỳ không đổi khi chương trình đang chạy
+        # Số liệu của một kỳ không đổi khi chương trình đang chạy.
+        self.digests: dict[tuple[str, str], str] = {}
         with self.connect() as db:
             db.executescript(SCHEMA)
 
@@ -90,20 +91,21 @@ class Ledger:
             yield db
             db.execute("COMMIT")
 
-    def digest(self, ref: str) -> str:
+    def digest(self, ref: str, bank_id: str = "") -> str:
         """Dấu của mọi dòng số liệu liên quan, không phụ thuộc thứ tự dòng trong file."""
-        if ref not in self.digests:
-            case = self.book.cases[ref]
-            rows = [case.order, *case.settlement, *case.bank, *case.shared]
-            rows += self.book.result.possible(case)
+        if (ref, bank_id) not in self.digests:
+            case, result = self.book.cases[ref], self.book.result
+            rows = [case.order, *case.settlement, *case.bank, *case.shared, *result.possible(case)]
+            if (line := result.by_id.get(bank_id)) and line not in rows:
+                rows.append(line)  # dòng người duyệt tự tìm
             text = "\n".join(sorted(map(repr, rows)))
-            self.digests[ref] = hashlib.sha256(text.encode()).hexdigest()
-        return self.digests[ref]
+            self.digests[ref, bank_id] = hashlib.sha256(text.encode()).hexdigest()
+        return self.digests[ref, bank_id]
 
     def stale(self, decision: Decision) -> bool:
         """Số liệu gốc đã đổi từ lúc duyệt, ví dụ file dữ liệu được xuất lại."""
         ref = decision.ref
-        return ref not in self.book.cases or self.digest(ref) != decision.digest
+        return ref not in self.book.cases or self.digest(ref, decision.bank_id) != decision.digest
 
     def decisions(self) -> dict[str, Decision]:
         with self.connect() as db:
@@ -167,9 +169,10 @@ class Ledger:
         ref, chosen = choice.ref, (choice.label, choice.bank_id)
         if ref not in self.book.cases:
             raise Refused(f"{ref} không phải đơn hay lô đang bị lệch.")
-        if choice.digest != self.digest(ref):
+        if choice.digest != self.digest(ref, choice.bank_id):
             raise Refused(f"Số liệu của {ref} đã đổi từ lúc bạn mở, hãy xem lại.")
-        if chosen not in self.book.options(ref):
+        by_hand = choice.bank_id and choice.label == self.book.linking(ref, choice.bank_id)
+        if not by_hand and chosen not in self.book.options(ref):
             raise Refused(f"Kết luận '{' '.join(chosen).strip()}' không hợp với số liệu của {ref}.")
         proposal = self.book.propose(ref)
         if chosen != (proposal.label, proposal.bank_id) and not choice.note.strip():

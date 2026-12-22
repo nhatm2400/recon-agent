@@ -160,6 +160,7 @@ Hình ở đầu trang lấy từ lệnh `demo`. Có ba khoản 99.000 đ về �
 
 - Đề xuất do luật đưa ra thì duyệt chung được cả nhóm, dù nhóm có vài trăm mục. Nhóm đổi từ lúc người duyệt mở trang thì máy chủ không nhận, phải xem lại.
 - Đề xuất dựa vào mô hình thì phải xem từng đơn. Máy chủ cũng chặn chứ không chỉ ẩn nút.
+- Tiền về trễ, trả thiếu hay người khác trả hộ thì luật không dám gắn. Khi đó người duyệt tìm trong cả sao kê theo tên, số tiền hoặc mã giao dịch rồi tự gắn, và phải ghi lý do.
 - Trang chỉ mở cho máy này (`127.0.0.1`), trừ khi chạy `demo --public`. Chưa có đăng nhập, tên người duyệt do họ tự ghi.
 - Nội dung chuyển khoản luôn được hiện dưới dạng chữ, không bao giờ thành HTML. Trang web khác không gửi lệnh duyệt thay được. File CSV tải về không để Excel chạy công thức gài trong tên khách.
 
@@ -310,6 +311,7 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 - Đơn đã khớp ở kỳ trước mà kỳ này mới hoàn tiền thì bị báo là thiếu đơn, vì mỗi kỳ chỉ biết đơn của mình và những khoản được chuyển sang.
 - Ngày lễ dùng để sinh dữ liệu là danh sách ghi sẵn trong `models.py`, mới có đến Tết dương lịch 2027.
 - Mỗi lô tiền phải về bằng một dòng sao kê. Dòng đó không ghi mã lô thì được tìm theo đúng ngày, đúng số tiền rồi chờ người duyệt. Cổng chuyển một lô làm nhiều lần thì bị báo lệch.
+- Người duyệt chỉ gắn thêm được một dòng tiền cho một đơn, và một dòng cho một đơn. Khách trả làm hai lần mà lần nào cũng quên mã, hay trả một lần cho hai đơn mà quên mã, thì chưa ghi đủ được.
 - Phí theo hợp đồng chỉ tính được kiểu phần trăm cộng một khoản cố định cho mỗi giao dịch, không có phí hoàn tiền hay phí theo bậc.
 - Dữ liệu thử có tối đa hai lỗi trên một đơn.
 - Giao diện chưa có đăng nhập nên chỉ dùng cho một người trên một máy. Bản công khai tách sổ theo trình duyệt chứ không biết ai là ai, nên chỉ để xem thử.

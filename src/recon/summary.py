@@ -26,9 +26,9 @@ def gaps(case: Case, label: str, linked: int = 0) -> dict[str, int]:
 
     `linked` là khoản tiền người duyệt đã gắn thêm cho đơn này.
     """
-    came = sum(b.amount for b in case.bank) + linked
+    came, kinds = sum(b.amount for b in case.bank) + linked, label.split("+")
     if case.is_batch:
-        return {label: came - sum(s.net for s in case.settlement)}
+        return dict.fromkeys(kinds, 0) | {kinds[0]: came - sum(s.net for s in case.settlement)}
     net, fees = sum(s.net for s in case.settlement), agreed_fees(case)
     due = case.order.amount if case.order and case.order.status == "paid" else 0
     known = {
@@ -36,7 +36,6 @@ def gaps(case: Case, label: str, linked: int = 0) -> dict[str, int]:
         REFUND_UNRECORDED: -sum(case.refunded),
         WRONG_REF: 0,
     }
-    kinds = label.split("+")
     found = {kind: known[kind] for kind in kinds if kind in known}
     # Phần còn lại thuộc về lỗi không tính riêng được; nhờ vậy tổng luôn đúng dù tách thế nào.
     rest = next((kind for kind in kinds if kind not in known), kinds[-1])

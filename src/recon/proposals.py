@@ -302,20 +302,25 @@ class Book:
         short = sum(s.net for s in case.settlement) - sum(b.amount for b in case.bank)
         return [s for s in case.settlement if s.net == short] if case.bank else []
 
+    def waits(self, ref: str) -> bool:
+        """Đơn hoặc lô này chưa có dòng tiền nào, nên có thể gắn thêm một dòng."""
+        case = self.cases[ref]
+        return case.unpaid or (case.is_batch and not case.bank)
+
     def linking(self, ref: str, line_id: str) -> str:
         """Kết luận nếu gắn dòng tiền này vào đơn hoặc lô; rỗng nếu không gắn được."""
-        case, line, due = self.cases[ref], self.result.by_id.get(line_id), self.amount(ref)
-        waiting = case.unpaid or (case.is_batch and not case.bank)
-        if not waiting or line is None or line.amount * due <= 0:  # tiền vào không bù cho tiền ra
+        line, due = self.result.by_id.get(line_id), self.amount(ref)
+        # Tiền vào không bù cho tiền ra được.
+        if not self.waits(ref) or line is None or line.amount * due <= 0:
             return ""
-        wrong = BATCH_MISMATCH if case.is_batch else AMOUNT_MISMATCH
+        wrong = BATCH_MISMATCH if self.cases[ref].is_batch else AMOUNT_MISMATCH
         return label_of({WRONG_REF} if line.amount == due else {WRONG_REF, wrong})
 
     def options(self, ref: str) -> list[tuple[str, str]]:
         """Những kết luận người duyệt được chọn. `ok` nghĩa là họ cho rằng đây không phải lỗi."""
         case, rule = self.cases[ref], self.rules[ref]
         found = [] if rule.label == UNKNOWN else [(rule.label, rule.bank_id)]
-        if case.unpaid or (case.is_batch and not case.bank):
+        if self.waits(ref):
             lines = (b.line_id for b in self.result.possible(case))
             found += [(self.linking(ref, line_id), line_id) for line_id in lines]
             found.append((absent(case, self.result.cutoff), ""))

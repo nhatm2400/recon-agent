@@ -103,6 +103,9 @@ nav button.done { margin-top: 10px; }
 fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
 legend { padding: 0; font-weight: 600; }
 fieldset label { display: flex; gap: 8px; align-items: baseline; }
+fieldset .lines { max-height: 400px; overflow-y: auto; }
+fieldset label .line { flex: 1; }
+fieldset input[type=search] { width: 100%; margin-top: 4px; }
 label.note { display: block; font-weight: 600; }
 textarea { width: 100%; min-height: 62px; display: block; margin-top: 4px; font-weight: 400; }
 summary { cursor: pointer; color: var(--blue); }
