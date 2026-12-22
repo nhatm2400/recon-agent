@@ -26,10 +26,10 @@ def build_server(book: Book) -> MCPServer:
 
     @server.tool()
     def get_case(ref: str) -> dict[str, Any]:
-        """Xem một đơn bị lệch: đơn hàng, quyết toán, sao kê, các khoản tiền có thể là của đơn này
-        và kết luận hiện tại."""
+        """Xem một đơn hoặc một lô tiền bị lệch: đơn hàng, quyết toán, sao kê, các khoản tiền có
+        thể là của đơn này và kết luận hiện tại."""
         if ref not in book.cases:
-            raise ToolError(f"{ref} không phải đơn đang bị lệch")
+            raise ToolError(f"{ref} không phải đơn hay lô đang bị lệch")
         return {**book.facts(ref), "proposal": asdict(book.propose(ref))}
 
     @server.tool()

@@ -7,11 +7,13 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 import pytest
-from test_proposals import OTHER_ORDER, OTHER_PAY, make_book, read
-from test_recon import ORDER, PAY, REF
+from test_proposals import OTHER_ORDER, make_book, read
+from test_recon import BATCH, GATE, ORDER, PAY, PAYOUT, REF
 
 from recon.ledger import Choice, Ledger, Refused
+from recon.match import reconcile
 from recon.models import DUPLICATE, MISSING_RECORD, OK, WRONG_REF
+from recon.proposals import Book
 
 OTHER = OTHER_ORDER.ref
 
@@ -56,7 +58,7 @@ def test_sending_the_same_approval_again_changes_nothing(tmp_path):
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"ref": "DHKHACXXXX"}, "không phải đơn đang bị lệch"),
+        ({"ref": "DHKHACXXXX"}, "không phải đơn hay lô đang bị lệch"),
         ({"digest": "cu"}, "đã đổi từ lúc bạn mở"),
         ({"label": DUPLICATE, "bank_id": "", "note": "x"}, "không hợp với số liệu"),
         ({"bank_id": "FT9", "note": "x"}, "không hợp với số liệu"),
@@ -78,7 +80,7 @@ def test_a_person_can_overrule_the_proposal_with_a_reason(tmp_path):
 
 
 def test_one_payment_cannot_be_given_to_two_orders(tmp_path):
-    both = {"orders": (ORDER, OTHER_ORDER), "settlement": (PAY, OTHER_PAY)}
+    both = {"orders": (ORDER, OTHER_ORDER)}
     ledger = make_ledger(tmp_path, **both)
     ledger.decide([choose(ledger, note="đã gọi khách")], "Lan")
     with pytest.raises(Refused, match=f"FT0 đã gắn cho đơn {REF}"):
@@ -87,7 +89,7 @@ def test_one_payment_cannot_be_given_to_two_orders(tmp_path):
 
 
 def test_a_group_is_written_whole_or_not_at_all(tmp_path):
-    both = {"orders": (ORDER, OTHER_ORDER), "settlement": (PAY, OTHER_PAY)}
+    both = {"orders": (ORDER, OTHER_ORDER)}
     ledger = make_ledger(tmp_path, **both)
     good, clash = choose(ledger, note="x"), choose(ledger, OTHER, note="x")
     with pytest.raises(Refused, match="FT0 đã gắn"):
@@ -189,6 +191,23 @@ def test_tampering_is_found(tmp_path, sql, problem):
     db.commit()
     db.close()
     assert problem in " ".join(ledger.verify())
+
+
+def test_any_change_inside_an_approved_batch_is_found(tmp_path):
+    """Người duyệt chỉ thấy tổng của lô, nên sổ phải canh cả những giao dịch họ không thấy."""
+    rows = [replace(PAY, txn_id=f"GW{i}", ref=f"DHABCDEFG{i}") for i in range(3)]
+    orders = [replace(GATE, ref=row.ref) for row in rows]
+
+    def open_with(settlement):
+        book = Book(reconcile(orders, settlement, [PAYOUT]), tmp_path / "names-x.jsonl")
+        return Ledger(book, tmp_path / "ledger.db")
+
+    ledger = open_with(rows)
+    proposal = ledger.book.propose(BATCH)
+    ledger.decide([choose(ledger, BATCH, proposal.label, "")], "Lan")
+    assert open_with(rows[::-1]).verify() == []  # đổi thứ tự dòng thì không sao
+    moved = [replace(rows[0], fee=12_000, net=488_000), replace(rows[1], fee=10_000, net=490_000)]
+    assert "số liệu gốc đã đổi" in open_with([*moved, rows[2]]).verify()[0]
 
 
 def test_source_data_changed_after_approval_is_found(tmp_path):

@@ -7,24 +7,28 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from .baseline import SURNAMES, Prediction, by_rules, looks_like, split_memo
-from .match import Case, Result
+from .baseline import SURNAMES, Prediction, absent, by_rules, split_memo
+from .match import Case, Result, wrong_fees
 from .models import (
-    ACTIONS,
+    AMOUNT_MISMATCH,
+    BATCH_MISMATCH,
     CUTOFF,
     DUPLICATE,
     FEE_MISMATCH,
     KINDS,
-    MISSING_RECORD,
     OK,
+    REFUND_MISSING,
     REFUND_UNRECORDED,
     TIMING,
     UNKNOWN,
     WRONG_REF,
+    Settlement,
+    actions_for,
     bank_name,
     contract_fee,
 )
 
+SHOWN = 20  # số giao dịch tối đa đưa ra cho người xem với một lô
 TITLES = set("C A E B CHI ANH EM CO CHU BAC ONG BA MS MR".split())
 MIDDLE_NAMES = set("VAN THI MINH NGOC QUOC THANH GIA HUU DUC XUAN KIM THU BAO DINH CONG".split())
 # Gặp những chữ này thì phần đứng trước không còn thuộc về tên.
@@ -140,18 +144,16 @@ class Book:
         self.cases = {c.ref: c for c in result.cases}
         self.rules = {p.ref: p for p in by_rules(result)}
         taken = {p.bank_id for p in self.rules.values()}
-        # Đơn luật không giải được, gom theo khoản tiền đang chờ.
-        self.waiting: dict[tuple, list[Case]] = defaultdict(list)
-        for case in result.cases:
-            if self.rules[case.ref].label == UNKNOWN and case.due:
-                self.waiting[case.due].append(case)
+        # Đơn luật không giải được, gom theo những khoản tiền có thể là của nó.
+        self.waiting: dict[str, list[Case]] = defaultdict(list)
         # Dòng cần đọc: phần người gửi viết và tên chủ tài khoản.
-        self.lines = {
-            b.line_id: split_memo(b.memo)
-            for due in self.waiting
-            for b in result.by_money[due]
-            if b.line_id not in taken
-        }
+        self.lines: dict[str, tuple[str, str]] = {}
+        for case in result.cases:
+            if case.unpaid and self.rules[case.ref].label == UNKNOWN:
+                for line in result.near(case):
+                    if line.line_id not in taken:
+                        self.waiting[line.line_id].append(case)
+                        self.lines[line.line_id] = split_memo(line.memo)
         self.readings: dict[str, Reading] = {}
         self.doubted: dict[str, str] = {}  # tên đã hỏi lại một lần vì có vẻ thiếu chữ
         if path.exists():  # đọc lại để chạy tiếp được khi bị ngắt giữa chừng
@@ -204,26 +206,39 @@ class Book:
         self.readings[reading.line_id] = reading
 
     def facts(self, ref: str) -> dict:
-        """Số liệu gốc của một đơn, cùng các khoản tiền đúng ngày, đúng số chưa gắn với đơn nào."""
+        """Số liệu gốc của một đơn hoặc một lô, cùng các khoản tiền có thể là của đơn này."""
         case = self.cases[ref]
+        rows = self.left_out(case) if case.is_batch else case.settlement
+        rows, bank = sorted(rows, key=lambda s: s.paid), sorted(case.bank, key=lambda b: b.booked)
         return {
             "order": asdict(case.order) if case.order else None,
-            "settlement": [asdict(s) for s in case.settlement],
-            "bank": [asdict(b) for b in case.bank],
-            "possible_bank": [asdict(b) for b in self.result.by_money.get(case.due, [])],
+            "batch": self.batch_total(case) if case.is_batch else None,
+            "settlement": [asdict(s) for s in rows[:SHOWN]],
+            "bank": [asdict(b) for b in bank],
+            "shared": [asdict(b) for b in case.shared],
+            "possible_bank": [asdict(b) for b in self.result.near(case)],
         }
+
+    def batch_total(self, case: Case) -> dict:
+        rows = case.settlement
+        total, first = sum(s.net for s in rows), rows[0]
+        return {"channel": first.channel, "payout": first.payout, "count": len(rows), "net": total}
+
+    def left_out(self, case: Case) -> list[Settlement]:
+        """Giao dịch có số tiền đúng bằng phần cổng chuyển thiếu, có thể chính nó đã bị bỏ sót."""
+        short = sum(s.net for s in case.settlement) - sum(b.amount for b in case.bank)
+        return [s for s in case.settlement if s.net == short] if case.bank else []
 
     def options(self, ref: str) -> list[tuple[str, str]]:
         """Những kết luận người duyệt được chọn. `ok` nghĩa là họ cho rằng đây không phải lỗi."""
         case, rule = self.cases[ref], self.rules[ref]
-        if case.due:
-            lines = self.result.by_money.get(case.due, [])
-            found = [(WRONG_REF, b.line_id) for b in lines] + [(MISSING_RECORD, "")]
-        elif rule.label != UNKNOWN:
-            found = [(rule.label, "")]
-        else:
+        found = [] if rule.label == UNKNOWN else [(rule.label, rule.bank_id)]
+        if case.unpaid:
+            found += [(WRONG_REF, b.line_id) for b in self.result.near(case)]
+            found.append((absent(case), ""))
+        elif not found:
             found = [(kind, "") for kind in KINDS if kind != WRONG_REF]
-        return [*found, (OK, "")]
+        return [*dict.fromkeys(found), (OK, "")]
 
     def proposals(self) -> list[Proposal]:
         return [self.propose(ref) for ref in self.cases]
@@ -231,12 +246,16 @@ class Book:
     def propose(self, ref: str) -> Proposal:
         case, rule = self.cases[ref], self.rules[ref]
         if rule.label != UNKNOWN:
-            label, bank_id, reason = rule.label, rule.bank_id, self.explain(case, rule)
-        elif case.due:
+            label, bank_id = rule.label, rule.bank_id
+            reason = " ".join(self.explain(case, kind, rule) for kind in label.split("+"))
+        elif case.unpaid:
             label, bank_id, reason = self.compare_names(case)
         else:
             label, bank_id, reason = UNKNOWN, "", "Số liệu không giống loại lệch nào đã biết."
-        return Proposal(ref, label, bank_id, reason, ACTIONS[label])
+            if case.shared:
+                ids = ", ".join(b.line_id for b in case.shared)
+                reason = f"{ids} ghi nhiều mã đơn nhưng số tiền không bằng tổng các đơn đó."
+        return Proposal(ref, label, bank_id, reason, ". ".join(actions_for(label)))
 
     def belongs(self, line_id: str, customer: str) -> bool | None:
         """Dòng tiền này có phải của khách này không; None là không đủ căn cứ để nói."""
@@ -275,18 +294,16 @@ class Book:
         return f"{line_id} trả cho '{reading.payee}'{also}"
 
     def compare_names(self, case: Case) -> tuple[str, str, str]:
-        customer, others = case.order.customer, self.waiting[case.due]
-        lines = [b.line_id for b in self.result.by_money[case.due] if b.line_id in self.lines]
+        customer = case.order.customer
+        lines = [b.line_id for b in self.result.near(case) if b.line_id in self.lines]
         if unread := [i for i in lines if i not in self.readings]:
             return UNKNOWN, "", f"Chưa đọc nội dung của {', '.join(unread)}."
         whose = {i: self.belongs(i, customer) for i in lines}
         ours = [i for i in lines if whose[i]]
         if len(ours) == 1:
             found = self.quote(ours[0])
-            rivals = [
-                c.ref for c in others if c is not case and self.belongs(ours[0], c.order.customer)
-            ]
-            if rivals:
+            others = [c for c in self.waiting[ours[0]] if c is not case]
+            if rivals := [c.ref for c in others if self.belongs(ours[0], c.order.customer)]:
                 return UNKNOWN, "", f"{found}, khớp cả đơn {', '.join(rivals)}."
             return WRONG_REF, ours[0], f"{found}, khớp khách {customer}."
         if ours:
@@ -295,29 +312,63 @@ class Book:
             found = "; ".join(map(self.quote, unclear))
             return UNKNOWN, "", f"Tiền đúng ngày, đúng số nhưng chưa rõ của ai: {found}."
         found = "; ".join(map(self.quote, lines))
-        return MISSING_RECORD, "", f"Tiền đúng ngày, đúng số đều của người khác: {found}."
+        return absent(case), "", f"Tiền đúng ngày, đúng số đều của người khác: {found}."
 
-    def explain(self, case: Case, rule: Prediction) -> str:
-        """Lý do của luật, viết cho người duyệt."""
-        payments, refunds = case.rows("payment"), case.rows("refund")
-        if rule.label == FEE_MISMATCH:
-            fee, agreed = payments[0].fee, contract_fee(payments[0].gross)
-            return f"Cổng thu phí {money(fee)}, theo hợp đồng là {money(agreed)}."
-        if rule.label == TIMING:
-            return (
-                f"Cổng chuyển tiền ngày {payments[0].payout:%d/%m}, sau ngày chốt {CUTOFF:%d/%m}."
-            )
-        if rule.label == DUPLICATE:
-            return f"Cổng ghi {len(payments)} lần thanh toán cho cùng một đơn."
-        if rule.label == REFUND_UNRECORDED:
-            return f"Cổng đã hoàn {money(-refunds[0].gross)}, đơn vẫn ghi đã thanh toán."
-        if rule.label == WRONG_REF:
-            memo = next(b.memo for b in self.result.unlinked if b.line_id == rule.bank_id)
-            what = "mã gần giống mã đơn" if looks_like(case.ref, memo) else "đủ họ tên khách"
-            return f"{rule.bank_id} đúng ngày, đúng số tiền và ghi {what}."
-        if case.order is None:
+    def explain(self, case: Case, kind: str, rule: Prediction) -> str:
+        """Lý do của luật cho từng lỗi, viết cho người duyệt."""
+        order, paid, back = case.order, sum(case.paid), sum(case.refunded)
+        if kind == WRONG_REF:
+            line = next(b for b in self.result.unlinked if b.line_id == rule.bank_id)
+            similar = line in self.result.misspelt.get(case.ref, ())
+            what = "mã gần giống mã đơn" if similar else "đủ họ tên khách"
+            return f"{line.line_id} về ngày {line.booked:%d/%m} và ghi {what}."
+        if kind == AMOUNT_MISMATCH:
+            if rule.bank_id:
+                paid = next(b.amount for b in self.result.unlinked if b.line_id == rule.bank_id)
+            gap = f"{'thiếu' if paid < order.amount else 'thừa'} {money(abs(paid - order.amount))}"
+            return f"Khách trả {money(paid)}, đơn hàng là {money(order.amount)}, {gap}."
+        if kind == FEE_MISMATCH:
+            wrong = wrong_fees(case)[0]
+            agreed = contract_fee(wrong.gross, wrong.channel)
+            return f"Cổng thu phí {money(wrong.fee)}, theo hợp đồng là {money(agreed)}."
+        if kind == DUPLICATE:
+            extra = money(paid - back - order.amount)
+            return f"Khách trả {len(case.paid)} lần cho cùng một đơn, đang thừa {extra}."
+        if kind == REFUND_UNRECORDED:
+            return f"Đã hoàn {money(back)} cho khách, đơn vẫn ghi đã thanh toán."
+        if kind == REFUND_MISSING:
+            if not back:
+                return "Đơn ghi đã hoàn tiền nhưng chưa thấy khoản hoàn nào."
+            return f"Đơn ghi đã hoàn tiền nhưng mới hoàn {money(back)} trên {money(paid)}."
+        return self.explain_batch(case, kind) if case.is_batch else self.explain_absence(case, kind)
+
+    def explain_absence(self, case: Case, kind: str) -> str:
+        order = case.order
+        if order is None:
             return "Cổng có giao dịch nhưng không có đơn hàng."
-        if not payments:
+        if not case.by_transfer:
             return "Đơn ghi đã thanh toán nhưng cổng không có giao dịch."
-        pay = payments[0]
-        return f"Cổng báo đã chuyển {money(pay.net)} ngày {pay.payout:%d/%m}, sao kê không có."
+        first, last = order.pay_days[0], order.pay_days[-1]
+        if kind == TIMING:
+            return f"Tiền còn có thể về đến {last:%d/%m}, sao kê mới có đến {CUTOFF:%d/%m}."
+        return (
+            f"Đơn ghi khách đã chuyển khoản nhưng từ {first:%d/%m} đến {last:%d/%m} không có khoản "
+            f"{money(order.amount)} nào chưa rõ chủ."
+        )
+
+    def explain_batch(self, case: Case, kind: str) -> str:
+        batch = self.batch_total(case)
+        promised = f"Cổng báo chuyển {money(batch['net'])} ngày {batch['payout']:%d/%m}"
+        if kind == TIMING:
+            return f"{promised}, sau ngày chốt {CUTOFF:%d/%m}."
+        if kind != BATCH_MISMATCH:
+            return f"{promised}, sao kê không có."
+        received = sum(b.amount for b in case.bank)
+        gap, rows = batch["net"] - received, self.left_out(case)
+        if not gap:
+            return f"{promised}, tiền về ngày {case.bank[0].booked:%d/%m}."
+        found = f"{promised}, ngân hàng nhận {money(received)}, "
+        found += f"{'thiếu' if gap > 0 else 'thừa'} {money(abs(gap))}."
+        if len(rows) == 1:
+            return f"{found} Đúng bằng giao dịch {rows[0].txn_id} của đơn {rows[0].ref}."
+        return f"{found} Đúng bằng số tiền của {len(rows)} giao dịch trong lô." if rows else found

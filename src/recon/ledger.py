@@ -89,8 +89,11 @@ class Ledger:
             db.execute("COMMIT")
 
     def digest(self, ref: str) -> str:
-        facts = json.dumps(self.book.facts(ref), ensure_ascii=False, sort_keys=True, default=str)
-        return hashlib.sha256(facts.encode()).hexdigest()
+        """Dấu của mọi dòng số liệu liên quan, không phụ thuộc thứ tự dòng trong file."""
+        case = self.book.cases[ref]
+        rows = [case.order, *case.settlement, *case.bank, *case.shared]
+        rows += self.book.result.near(case)
+        return hashlib.sha256("\n".join(sorted(map(repr, rows))).encode()).hexdigest()
 
     def decisions(self) -> dict[str, Decision]:
         with self.connect() as db:
@@ -135,7 +138,7 @@ class Ledger:
     def check(self, choice: Choice) -> None:
         ref, chosen = choice.ref, (choice.label, choice.bank_id)
         if ref not in self.book.cases:
-            raise Refused(f"{ref} không phải đơn đang bị lệch.")
+            raise Refused(f"{ref} không phải đơn hay lô đang bị lệch.")
         if choice.digest != self.digest(ref):
             raise Refused(f"Số liệu của {ref} đã đổi từ lúc bạn mở, hãy xem lại.")
         if chosen not in self.book.options(ref):
