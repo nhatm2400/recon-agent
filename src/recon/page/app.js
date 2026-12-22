@@ -31,6 +31,7 @@ const titleOf = (r) =>
 const SUMS = {
   orders: "Đơn ghi đã thanh toán",
   carried: "Kỳ trước chuyển sang",
+  past: "Đơn kỳ trước, nay thu hoặc hoàn nốt",
   fees: "Phí cổng theo hợp đồng",
   charges: "Phí khác cổng trừ vào lô tiền",
   came: "Tiền vào không ghi đúng mã đơn",
@@ -198,16 +199,17 @@ function chain(found) {
       ]),
       node("Ngân hàng", lines, late ? "Chưa đến ngày tiền về" : "Không có dòng nào mang mã lô này", late));
   }
-  const refunded = order?.status === "refunded";
-  const expected = order && (refunded ? 0 : order.amount);
+  const refunded = order?.status === "refunded", past = order?.received !== undefined;
+  const expected = order && (refunded ? 0 : order.amount) - (past ? order.received : 0);
   const first = node("Đơn hàng", order ? [
     h("p", { className: "sum" }, money(order.amount)),
     h("p", {}, `Đặt ngày ${day(order.created)}, trả ${order.channel === "transfer" ? "bằng" : "qua"} ${via(order.channel)}`),
     h("p", {}, refunded ? "Ghi là đã hoàn tiền" : "Ghi là đã thanh toán"),
+    past && h("p", {}, `Đơn kỳ trước, đã thu ${money(order.received)}`),
   ] : [], "Không có đơn nào mang mã này");
   if (order?.channel === "transfer") {
     const link = bank.length && sum(bank, "amount") === expected ? "" : late ? "wait" : "broken";
-    const none = late ? "Chưa hết hạn chuyển khoản" : found.facts.shared.length ? "Chỉ có khoản ghi chung với đơn khác" : "Không có dòng nào ghi mã đơn này";
+    const none = late ? "Chưa hết hạn chuyển khoản" : found.facts.shared.length ? "Chỉ có khoản ghi chung với đơn khác" : past ? "Kỳ này không có dòng nào ghi mã đơn này" : "Không có dòng nào ghi mã đơn này";
     return draw([link], first, node("Ngân hàng", lines, none, late));
   }
   const wrong = settlement.some((s) => s.fee !== s.agreed);
@@ -218,7 +220,7 @@ function chain(found) {
     h("p", {}, `${s.type === "refund" ? "Hoàn tiền" : "Khách trả"} ngày ${day(s.paid)}`),
     s.fee !== s.agreed ? h("p", { className: "bad" }, `Phí ${money(s.fee)}, hợp đồng ${money(s.agreed)}`)
       : s.fee > 0 && h("p", {}, `Phí ${money(s.fee)}`),
-  ]), "Cổng không có giao dịch")];
+  ]), past ? "Kỳ này cổng không có giao dịch" : "Cổng không có giao dịch")];
   if (found.batches.length) {
     links.push(second);
     ends.push(node("Ngân hàng, theo lô", found.batches.map((b) => [

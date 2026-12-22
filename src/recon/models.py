@@ -3,13 +3,14 @@
 import csv
 import unicodedata
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
 
 TRANSFER = "transfer"  # khách chuyển khoản thẳng, mọi kênh khác là tên một cổng thanh toán
 PAY_DAYS = 2  # khách chuyển khoản ngay trong ngày đặt, hoặc trễ tối đa chừng này ngày
+KEEP_DAYS = 90  # kỳ sau còn nhớ những đơn đặt trong chừng này ngày, và mọi đơn còn nợ khách
 # Ngày lễ cổng không chuyển tiền, cập nhật theo từng năm. 24/11 là ngày nghỉ lễ từ năm 2026.
 HOLIDAYS = {date(2026, 11, 24), date(2027, 1, 1)}
 
@@ -88,6 +89,27 @@ class Order:
         """Những ngày mà khoản khách chuyển cho đơn này có thể về."""
         return [self.created + timedelta(days=i) for i in range(PAY_DAYS + 1)]
 
+    @property
+    def due(self) -> int:
+        """Số tiền bên bán được giữ."""
+        return self.amount if self.status == "paid" else 0
+
+
+@dataclass(frozen=True, slots=True)
+class PastOrder(Order):
+    """Đơn đã xét ở kỳ trước, giữ lại để nhận ra khoản hoàn tiền hay trả thêm về sau."""
+
+    received: int  # tiền đã thu trừ tiền đã hoàn, tính đến hết kỳ trước
+
+    @classmethod
+    def of(cls, order: Order, received: int) -> "PastOrder":
+        return cls(*(getattr(order, name) for name in Order.__dataclass_fields__), received)
+
+    @property
+    def owed(self) -> int:
+        """Tiền còn nợ khách: đơn hủy mà chưa hoàn, hoặc phần khách trả thừa."""
+        return max(0, self.received - self.due)
+
 
 @dataclass(frozen=True, slots=True)
 class Settlement:
@@ -142,16 +164,21 @@ _PARSE = {
 }
 _PARSE_FIELD = {
     (Order, "status"): one_of("paid", "refunded"),
+    (PastOrder, "status"): one_of("paid", "refunded"),
     (Settlement, "type"): one_of("payment", "refund", "fee"),
 }
 
 
 @dataclass(frozen=True)
 class Carried:
-    """Các khoản kỳ trước chưa thấy tiền về: đơn chuyển khoản, và giao dịch của lô tiền còn chờ."""
+    """Các khoản kỳ trước chưa thấy tiền về: đơn chuyển khoản, và giao dịch của lô tiền còn chờ.
+
+    Kèm các đơn khác của kỳ trước, vì kỳ này khách vẫn có thể được hoàn tiền.
+    """
 
     orders: list[Order]
     settlement: list[Settlement]
+    past: list[PastOrder] = field(default_factory=list)
 
     @property
     def batches(self) -> set[str]:
@@ -159,17 +186,30 @@ class Carried:
 
     @property
     def amount(self) -> int:
-        return sum(o.amount for o in self.orders) + sum(s.net for s in self.settlement)
+        return sum(o.due for o in self.orders) + sum(s.net for s in self.settlement)
+
+    @property
+    def refs(self) -> set[str]:
+        return {o.ref for o in (*self.orders, *self.past)}
+
+    def refresh(self, orders: list[Order]) -> tuple[list[Order], "Carried"]:
+        """Đơn cũ có mặt lại trong file kỳ này thì lấy thông tin mới, chứ không tính hai lần."""
+        old = self.refs
+        now = {o.ref: o for o in orders if o.ref in old}
+        waiting = [now.get(o.ref, o) for o in self.orders]
+        past = [PastOrder.of(now[o.ref], o.received) if o.ref in now else o for o in self.past]
+        return [o for o in orders if o.ref not in old], replace(self, orders=waiting, past=past)
 
     def save(self, folder: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
         write_csv(folder / "carried_orders.csv", self.orders, Order)
         write_csv(folder / "carried_settlement.csv", self.settlement, Settlement)
+        write_csv(folder / "carried_past.csv", self.past, PastOrder)
 
     @classmethod
     def load(cls, folder: Path) -> "Carried":
-        files = (("carried_orders.csv", Order), ("carried_settlement.csv", Settlement))
-        found = ((folder / name, row) for name, row in files)
+        files = {"orders": Order, "settlement": Settlement, "past": PastOrder}
+        found = ((folder / f"carried_{name}.csv", row) for name, row in files.items())
         return cls(*(read_csv(path, row) if path.exists() else [] for path, row in found))
 
 

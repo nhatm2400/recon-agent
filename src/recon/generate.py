@@ -3,7 +3,7 @@
 import csv
 import random
 from calendar import monthrange
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import date, timedelta
@@ -17,6 +17,7 @@ from .models import (
     BATCH_MISMATCH,
     DUPLICATE,
     FEE_MISMATCH,
+    KEEP_DAYS,
     MISSING_RECORD,
     OK,
     REFUND_MISSING,
@@ -28,6 +29,7 @@ from .models import (
     BankLine,
     Carried,
     Order,
+    PastOrder,
     Settlement,
     Truth,
     bank_name,
@@ -332,7 +334,29 @@ class Generator:
         if all(line.booked < self.cutoff for line in self.bank):
             self.book(self.cutoff, -11_000, "PHI QUAN LY TAI KHOAN")
 
+    def refund_past(self) -> None:
+        """Tiền trả lại khách của các đơn kỳ trước: khoản còn nợ, và đơn mà nay khách trả hàng."""
+        rng = self.rng
+        for order in self.carried.past:
+            if back := order.owed:
+                missing = REFUND_MISSING if order.status == "refunded" else AMOUNT_MISMATCH
+                label = OK if rng.random() < 0.8 else missing
+            elif order.received > 0 and rng.random() < 0.01:
+                back, label = order.received, rng.choice((OK, REFUND_UNRECORDED, REFUND_MISSING))
+                if label != REFUND_UNRECORDED:  # file kỳ này có lại đơn cũ, với trạng thái mới
+                    self.orders.append(replace(order, status="refunded"))
+            else:
+                continue
+            day, lines = self.start + timedelta(days=rng.randrange(20)), []
+            if label in (OK, REFUND_UNRECORDED):
+                if order.channel == TRANSFER:
+                    lines = self.book(day, -back, f"HOAN TIEN DON {order.ref}")
+                else:
+                    self.settle(order, "refund", day, -back, 0)
+            self.truth.append(Truth(order.ref, label, False, tuple(lines)))
+
     def run(self) -> "Generator":
+        self.refund_past()
         for order in self.carried.orders:
             self.pay(order, self.pick(LATE_RATES))
         while len(self.orders) < self.n:
@@ -372,11 +396,29 @@ class Generator:
         made = Generator(self.n, self.rng.randrange(2**32), self.cutoff + timedelta(days=1))
         # Dùng chung mã đã cấp, và lô tiền có thể gồm giao dịch của cả hai kỳ.
         made.used, made.batches = self.used, self.batches
+        orders, old = self.carried.refresh(self.orders)
+        orders, oldest = [*old.orders, *orders], self.cutoff - timedelta(days=KEEP_DAYS)
+        reviewed = self.reviewed([*old.past, *orders])
         made.carried = Carried(
-            [o for o in (*self.carried.orders, *self.orders) if o.ref in late],
+            [o for o in orders if o.ref in late],
             [s for s in (*self.carried.settlement, *self.settlement) if s.batch_id in late],
+            [o for o in reviewed if o.ref not in late and (o.owed or o.created > oldest)],
         )
         return made
+
+    def reviewed(self, orders: list[Order]) -> Iterator[PastOrder]:
+        """Đơn kèm số tiền đã thu đến hết kỳ này, theo những gì người đối soát biết."""
+        ends, came = {t.ref: t for t in self.truth}, Counter()
+        for row in self.settlement:
+            came[row.ref] += row.gross
+        lines = {line.line_id: line.amount for line in self.bank}
+        for order in orders:
+            received, end = getattr(order, "received", 0), ends.get(order.ref)
+            if end and end.label == OK:  # cũng đúng khi khách chuyển chung một khoản cho hai đơn
+                received = order.due
+            elif end and end.label != UNKNOWN:
+                received += came[order.ref] + sum(lines[i] for i in end.bank_ids)
+            yield PastOrder.of(order, received)
 
     def save(self, out: Path) -> None:
         self.carried.save(out)

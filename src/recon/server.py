@@ -24,9 +24,9 @@ def load_book(data: Path, model: str) -> Book:
     files = (("orders", Order), ("settlement", Settlement), ("bank", BankLine))
     orders, settlement, bank = (read_csv(data / f"{name}.csv", row) for name, row in files)
     carried = Carried.load(data)
-    twice = {o.ref for o in orders} & {o.ref for o in carried.orders}
-    twice |= {s.txn_id for s in settlement} & {s.txn_id for s in carried.settlement}
-    if twice:
+    if orders and {o.ref for o in orders} <= carried.refs:
+        raise ValueError("orders.csv chỉ có đơn của kỳ trước, có lẽ chưa thay file")
+    if twice := {s.txn_id for s in settlement} & {s.txn_id for s in carried.settlement}:
         raise ValueError(f"{min(twice)} vừa có ở kỳ này vừa được chuyển từ kỳ trước sang")
     if not bank:
         raise ValueError("bank.csv không có dòng nào nên không biết sao kê có đến ngày nào")
@@ -73,9 +73,10 @@ def build_desk(ledger: Ledger) -> MCPServer:
     @server.tool()
     def summarize() -> dict[str, Any]:
         """Vì sao tổng đơn hàng khác tổng sao kê. Mỗi dòng gồm tên khoản, số mục, số tiền. orders là
-        đơn ghi đã thanh toán, carried là kỳ trước chuyển sang, fees là phí theo hợp đồng,
-        charges là phí khác cổng trừ vào lô tiền, came và went là tiền vào và tiền ra không ghi đúng
-        mã, còn lại là các loại lệch. Mục chưa duyệt thì tính theo đề xuất."""
+        đơn ghi đã thanh toán, carried là kỳ trước chuyển sang, past là khoản kỳ này còn phải thu
+        (dương) hoặc phải trả lại khách (âm) của đơn kỳ trước, fees là phí theo hợp đồng, charges là
+        phí khác cổng trừ vào lô tiền, came và went là tiền vào và tiền ra không ghi đúng mã, còn
+        lại là các loại lệch. Mục chưa duyệt thì tính theo đề xuất."""
         return summary.report(ledger.split()[0])
 
     @server.tool()

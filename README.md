@@ -188,11 +188,13 @@ python -m recon carry --data data/2026-11 --to data/2026-12   # sau khi duyệt 
 python -m recon web --data data/2026-12
 ```
 
-- `carry` lấy theo quyết định đã duyệt, mục chưa duyệt thì theo đề xuất, rồi ghi hai file `carried_orders.csv` và `carried_settlement.csv` vào thư mục của kỳ sau. Duyệt thêm thì chạy lại được.
+- `carry` lấy theo quyết định đã duyệt, mục chưa duyệt thì theo đề xuất, rồi ghi ba file `carried_*.csv` vào thư mục của kỳ sau. Duyệt thêm thì chạy lại được.
 - Đơn chuyển khoản được chờ tiếp như một đơn bình thường. Đơn trả qua cổng đã khớp với file quyết toán ở kỳ trước nên chỉ còn chờ lô tiền của nó, không bị báo lệch lần nữa.
 - Bảng tổng kết của kỳ sau có dòng "Kỳ trước chuyển sang", đúng bằng dòng "Tiền về kỳ sau" của kỳ trước.
-- Một đơn có mặt ở cả hai kỳ, ví dụ quên thay file của tháng trước, thì chương trình dừng chứ không cộng hai lần.
-- Đã kiểm trên 24 chuỗi bốn tháng liền (480.000 đơn): khoản mang sang đúng với đáp án và bảng tổng kết khớp ở mọi tháng, với điều kiện mọi tên đều được đọc đúng.
+- Các đơn khác trong 90 ngày gần nhất cũng được mang sang, kèm số tiền đã thu. Nhờ vậy đơn tháng 11 mà tháng 12 khách mới trả hàng thì khoản hoàn tiền vẫn tìm được đúng đơn.
+- Khoản còn nợ khách, gồm đơn hủy chưa hoàn tiền và phần khách trả thừa, được kiểm lại ở kỳ sau: thấy tiền ra thì xong, chưa thấy thì báo tiếp, dù đơn đã quá 90 ngày. Đã trả bằng cách khác thì chọn "Không phải lỗi" và ghi lý do, kỳ sau sẽ không hỏi lại.
+- Đơn cũ có mặt lại trong file của kỳ này thì chương trình lấy trạng thái mới chứ không cộng hai lần, nên xuất đơn theo ngày cập nhật cũng được. File chỉ toàn đơn cũ thì dừng, vì có lẽ bạn quên thay file.
+- Đã kiểm trên 24 chuỗi bốn tháng liền (480.000 đơn): khoản mang sang, kết luận của từng đơn và bảng tổng kết đều đúng ở mọi tháng, với điều kiện mọi tên đều được đọc đúng.
 
 ### Hỏi bằng trợ lý AI
 
@@ -311,7 +313,8 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 - Khách chuyển khoản trễ quá hai ngày sau khi đặt thì luôn phải có người xem, dù ghi đúng mã đơn.
 - Cổng chuyển tiền vào ngày làm việc kế tiếp là giả định của bộ sinh dữ liệu. File thật thì theo ngày ghi trong file quyết toán.
 - Ngày chốt của một kỳ là ngày của dòng cuối trong sao kê, nên file sao kê phải có đến hết kỳ.
-- Đơn đã khớp ở kỳ trước mà kỳ này mới hoàn tiền thì bị báo là thiếu đơn, vì mỗi kỳ chỉ biết đơn của mình và những khoản được chuyển sang.
+- Đơn đặt hơn 90 ngày trước ngày chốt của kỳ trước mà nay mới hoàn tiền thì bị báo là thiếu đơn.
+- Khách còn thiếu tiền thì chỉ được báo ở kỳ phát hiện ra, kỳ sau không nhắc lại.
 - Ngày lễ dùng để sinh dữ liệu là danh sách ghi sẵn trong `models.py`, mới có đến Tết dương lịch 2027.
 - Mỗi lô tiền phải về bằng một dòng sao kê. Dòng đó không ghi mã lô thì được tìm theo đúng ngày, đúng số tiền rồi chờ người duyệt. Cổng chuyển một lô làm nhiều lần thì bị báo lệch.
 - Người duyệt chỉ gắn thêm được một dòng tiền cho một đơn, và một dòng cho một đơn. Khách trả làm hai lần mà lần nào cũng quên mã, hay trả một lần cho hai đơn mà quên mã, thì chưa ghi đủ được.

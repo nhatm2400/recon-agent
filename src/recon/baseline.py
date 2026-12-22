@@ -52,10 +52,10 @@ def money_kinds(case: Case) -> set[str]:
         if len(kept) > 1 and amount in kept:  # khoản trả thừa đã hoàn thì coi như xong
             kept.remove(amount)
             returned.remove(amount)
-    kinds = {FEE_MISMATCH} if wrong_fees(case) else set()
-    if len(kept) > 1 and sum(kept) > order.amount:
-        kinds.add(DUPLICATE)
-    elif sum(kept) != order.amount:
+    kinds, extra = {FEE_MISMATCH} if wrong_fees(case) else set(), sum(kept) - order.amount
+    if extra > 0:
+        kinds.add(DUPLICATE if len(kept) > 1 else AMOUNT_MISMATCH)
+    elif extra and (case.paid_now or not case.past):  # thiếu từ kỳ trước thì đã báo ở kỳ trước
         kinds.add(AMOUNT_MISMATCH)
     if order.status == "paid" and returned:
         kinds.add(REFUND_UNRECORDED)

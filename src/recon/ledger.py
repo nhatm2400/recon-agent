@@ -9,10 +9,10 @@ import sqlite3
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import astuple, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from .models import TIMING, Carried
+from .models import KEEP_DAYS, OK, TIMING, Carried, PastOrder
 from .proposals import Book
 
 SCHEMA = """
@@ -119,15 +119,27 @@ class Ledger:
         return good, changed
 
     def waiting(self) -> Carried:
-        """Những khoản phải chờ tiếp ở kỳ sau. Mục nào chưa duyệt thì theo đề xuất."""
+        """Những khoản kỳ sau phải biết. Mục nào chưa duyệt thì theo đề xuất."""
         good, _ = self.split()
-        found = [
-            case
-            for ref, case in self.book.cases.items()
-            if (good.get(ref) or self.book.propose(ref)).label == TIMING
-        ]
-        orders = [case.order for case in found if case.order]
-        return Carried(orders, [row for case in found if case.is_batch for row in case.settlement])
+        result = self.book.result
+        ends = {ref: good.get(ref) or self.book.propose(ref) for ref in self.book.cases}
+        late = [case for ref, case in self.book.cases.items() if ends[ref].label == TIMING]
+        orders = [case.order for case in late if case.order]
+        rows = [row for case in late if case.is_batch for row in case.settlement]
+        past, oldest = [], result.cutoff - timedelta(days=KEEP_DAYS)
+        for case in result.known.values():
+            end, order = ends.get(case.ref), case.order
+            if order is None or (end and end.label == TIMING):
+                continue
+            received = sum(case.paid) - sum(case.refunded)
+            if end and end.bank_id:
+                received += result.by_id[end.bank_id].amount
+            if end and end.label == OK:  # người duyệt cho là xong thì kỳ sau không hỏi lại
+                received = order.due
+            old = PastOrder.of(order, received)
+            if old.owed or old.created > oldest:
+                past.append(old)
+        return Carried(orders, rows, past)
 
     def load(self, db: sqlite3.Connection, ref: str | None = None) -> dict[str, Decision]:
         where, args = ("", ()) if ref is None else (" WHERE ref = ?", (ref,))
