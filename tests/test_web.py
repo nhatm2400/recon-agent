@@ -4,12 +4,12 @@ from dataclasses import replace
 import pytest
 from starlette.testclient import TestClient
 from test_ledger import make_ledger
-from test_proposals import OTHER_ORDER, OTHER_PAY
-from test_recon import BANK, ORDER, PAY, REF
+from test_proposals import OTHER_ORDER
+from test_recon import BATCH, GATE, ORDER, PAY, PAYOUT, REF, REFUND
 
 from recon.ledger import Ledger
 from recon.match import reconcile
-from recon.models import MISSING_RECORD, WRONG_REF
+from recon.models import ACTIONS, MISSING_RECORD, WRONG_REF
 from recon.proposals import Book
 from recon.web import PAGE, build_app
 
@@ -21,6 +21,13 @@ def browser(ledger):
 @pytest.fixture
 def client(tmp_path):
     return browser(make_ledger(tmp_path))
+
+
+def gateway(tmp_path, orders, *more, **change):
+    """Trang duyệt cho các đơn trả qua cổng, mỗi đơn một giao dịch bị sửa theo `change`."""
+    rows = [replace(PAY, txn_id=f"GW{o.ref}", ref=o.ref, **change) for o in orders]
+    book = Book(reconcile(orders, [*rows, *more], []), tmp_path / "names-x.jsonl")
+    return browser(Ledger(book, tmp_path / "ledger.db"))
 
 
 def pick(client, ref=REF, **change):
@@ -85,20 +92,40 @@ def test_requests_from_other_sites_or_malformed_are_rejected(client):
 
 
 def test_only_rule_based_proposals_can_be_approved_in_bulk(tmp_path):
-    orders = [ORDER, OTHER_ORDER, replace(ORDER, ref="DHYYYYYYYY")]
-    fees = [replace(PAY, txn_id=f"GW{o.ref}", ref=o.ref, fee=16_000, net=484_000) for o in orders]
-    lines = [
-        replace(BANK, line_id=f"FT{o.ref}", amount=484_000, memo=f"CTT {o.ref}") for o in orders
-    ]
-    book = Book(reconcile(orders, fees, lines), tmp_path / "names-x.jsonl")
-    client = browser(Ledger(book, tmp_path / "ledger.db"))
+    orders = [replace(GATE, ref=ref) for ref in (REF, "DHXXXXXXXX", "DHYYYYYYYY")]
+    client = gateway(tmp_path, orders, fee=16_000, net=484_000)
     assert decide(client, *(pick(client, o.ref) for o in orders)).json() == {"saved": 3}
 
     (tmp_path / "x").mkdir()
-    both = {"orders": (ORDER, OTHER_ORDER), "settlement": (PAY, OTHER_PAY)}
+    both = {"orders": (ORDER, OTHER_ORDER)}
     client = browser(make_ledger(tmp_path / "x", "C VY CK", names=("VY",), **both))
     answer = decide(client, pick(client), pick(client, OTHER_ORDER.ref))
     assert "phải duyệt từng đơn" in answer.json()["error"]
+
+
+def test_batches_and_orders_inside_them(tmp_path):
+    """Lô thiếu đúng một giao dịch thì chỉ ra giao dịch đó; đơn thì cho biết lô của nó ra sao."""
+    other = replace(GATE, ref="DHXXXXXXXX", amount=100_000)
+    back = replace(REFUND, gross=-1_000, net=-1_000)
+    small = replace(PAY, txn_id="GW3", ref=other.ref, gross=100_000, fee=2_200, net=97_800)
+    result = reconcile([GATE, other], [PAY, back, small], [replace(PAYOUT, amount=488_000)])
+    client = browser(Ledger(Book(result, tmp_path / "names-x.jsonl"), tmp_path / "ledger.db"))
+    batch = client.get(f"/api/cases/{BATCH}").json()
+    assert (batch["batch"]["count"], batch["amount"]) == (3, 585_800)
+    assert "thiếu 97.800 đ. Đúng bằng giao dịch GW3 của đơn DHXXXXXXXX" in batch["reason"]
+    assert [s["txn_id"] for s in batch["facts"]["settlement"]] == ["GW3"]
+    order = client.get(f"/api/cases/{REF}").json()
+    [found] = order["batches"]
+    assert (found["ref"], found["bad"], found["booked"]) == (BATCH, True, "2026-11-11")
+    assert [s["agreed"] for s in order["facts"]["settlement"]] == [11_000, 0]
+
+
+def test_orders_with_two_problems_have_their_own_group(tmp_path):
+    client = gateway(tmp_path, [GATE], REFUND, fee=16_000, net=484_000)
+    found = client.get("/api/cases", params={"group": "several"}).json()
+    assert (found["total"], found["rows"][0]["label"]) == (1, "fee_mismatch+refund_unrecorded")
+    option = client.get(f"/api/cases/{REF}").json()["options"][0]
+    assert option["actions"] == [ACTIONS["fee_mismatch"], ACTIONS["refund_unrecorded"]]
 
 
 def test_search_and_export(tmp_path):

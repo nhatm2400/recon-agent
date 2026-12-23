@@ -6,8 +6,12 @@ const bare = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/
 
 const NAMES = {
   unknown: "Cần quyết định",
+  several: "Nhiều lỗi",
   wrong_ref: "Gắn tiền vào đơn",
   missing_record: "Thiếu bản ghi",
+  amount_mismatch: "Trả lệch số tiền",
+  batch_mismatch: "Lô tiền bị lệch",
+  refund_missing: "Chưa hoàn tiền",
   refund_unrecorded: "Hoàn tiền chưa ghi",
   duplicate: "Trả hai lần",
   timing: "Tiền về kỳ sau",
@@ -15,6 +19,10 @@ const NAMES = {
   ok: "Không phải lỗi",
   done: "Đã duyệt",
 };
+const CHANNELS = { gate_a: "cổng A", gate_b: "cổng B", transfer: "chuyển khoản" };
+const nameOf = (label) => label.split("+").map((kind) => NAMES[kind]).join(", ").toLowerCase();
+const titleOf = (r) =>
+  r.batch ? `Lô tiền ${CHANNELS[r.batch.channel]} ngày ${day(r.batch.payout)}` : r.customer || "Không có đơn hàng";
 const state = { group: "unknown", q: "", rows: [], ref: "" };
 
 // Mọi chữ trên trang đều đi qua đây dưới dạng text, vì nội dung chuyển khoản do người lạ viết.
@@ -66,7 +74,7 @@ async function load() {
   const found = await api(`cases?${new URLSearchParams({ group: state.group, q: state.q })}`);
   state.rows = found.rows;
   const left = Object.values(found.groups).reduce((a, b) => a + b, 0);
-  $("progress").textContent = `Đã duyệt ${found.done} trên ${found.done + left} đơn lệch`;
+  $("progress").textContent = `Đã duyệt ${found.done} trên ${found.done + left} mục lệch`;
   const tab = (key, count, kind) =>
     h("button", {
       type: "button",
@@ -87,22 +95,22 @@ async function load() {
 
 function drawQueue(total) {
   const { rows, group, q } = state;
-  const shown = rows.length < total ? `${rows.length} đơn đầu trên ${total.toLocaleString("vi-VN")}` : `${total} đơn`;
+  const shown = rows.length < total ? `${rows.length} mục đầu trên ${total.toLocaleString("vi-VN")}` : `${total} mục`;
   // Đề xuất dựa vào mô hình đọc thì phải xem từng đơn, chỉ duyệt hàng loạt phần do luật kết luận.
   const sure = q || group === "done" ? [] : rows.filter((r) => !r.by_model);
   $("queue").replaceChildren(
     h("div", { className: "bulk" },
       h("span", { className: "soft" }, rows.length ? shown : ""),
-      sure.length > 1 && h("button", { type: "button", onclick: guard(() => approveAll(sure)) }, `Duyệt ${sure.length} đơn theo luật`)),
+      sure.length > 1 && h("button", { type: "button", onclick: guard(() => approveAll(sure)) }, `Duyệt ${sure.length} mục theo luật`)),
     ...rows.map((r) =>
       h("button", {
         type: "button", className: "row", id: `row-${r.ref}`,
         ariaCurrent: String(r.ref === state.ref),
         onclick: guard(() => open(r.ref)),
       },
-        h("span", {}, r.customer || "Không có đơn hàng"),
+        h("span", {}, titleOf(r)),
         h("span", { className: "money" }, money(r.amount)),
-        h("span", {}, r.decision ? `${NAMES[r.decision.label]}, ${r.decision.actor} duyệt` : r.reason))),
+        h("span", {}, r.decision ? `${r.decision.actor} duyệt: ${nameOf(r.decision.label)}` : r.reason))),
     rows.length ? "" : h("p", { className: "empty" }, q ? "Không tìm thấy đơn nào." : "Nhóm này đã xong."),
   );
 }
@@ -133,37 +141,85 @@ function memo(line) {
   return h("code", {}, line.memo.slice(0, at), h("mark", {}, line.memo.slice(at, end)), line.memo.slice(end));
 }
 
-function chain({ facts, agreed_fee }) {
-  const { order, settlement, bank } = facts;
-  const sum = (rows, key) => rows.reduce((a, r) => a + r[key], 0);
-  const expected = order ? (order.status === "refunded" ? 0 : order.amount) : null;
-  const first = order && settlement.length && sum(settlement, "gross") === expected ? "" : "broken";
-  const waiting = settlement.some((s) => !bank.length && s.payout.slice(0, 7) > s.paid.slice(0, 7));
-  const second = bank.length && sum(settlement, "net") === sum(bank, "amount") ? "" : waiting ? "wait" : "broken";
-  const pays = settlement.filter((s) => s.type === "payment");
-  const node = (title, rows, empty, calm) =>
-    h("div", { className: rows.length ? "node" : calm ? "node none calm" : "node none" },
-      h("h3", {}, title), rows.length ? rows : h("p", { className: calm ? "soft" : "bad" }, empty));
-  return h("div", { className: "chain" },
-    node("Đơn hàng", order ? [
-      h("p", { className: "sum" }, money(order.amount)),
-      h("p", {}, `Đặt ngày ${day(order.created)}`),
-      h("p", {}, order.status === "refunded" ? "Ghi là đã hoàn tiền" : "Ghi là đã thanh toán"),
-    ] : [], "Không có đơn nào mang mã này"),
-    h("div", { className: `link ${first}` }),
-    node("Cổng thanh toán", settlement.flatMap((s) => [
-      h("p", { className: "sum" }, money(s.gross)),
-      s.type === "refund" ? h("p", {}, `Hoàn tiền ngày ${day(s.paid)}`) : h("p", {}, `Khách trả ngày ${day(s.paid)}`),
-      s.fee ? h("p", { className: agreed_fee !== null && s.fee !== agreed_fee ? "bad" : "" },
-        `Phí ${money(s.fee)}` + (agreed_fee !== null && s.fee !== agreed_fee ? `, hợp đồng ${money(agreed_fee)}` : "")) : null,
-      h("p", {}, `Hẹn chuyển ${money(s.net)} ngày ${day(s.payout)}`),
-    ]).filter(Boolean), "Cổng không có giao dịch"),
-    h("div", { className: `link ${second}` }),
-    node("Ngân hàng", bank.flatMap((b) => [
-      h("p", { className: "sum" }, money(b.amount)),
-      h("p", {}, `Về ngày ${day(b.booked)}`),
-      h("p", {}, h("code", {}, b.line_id)),
-    ]), waiting ? "Chưa đến ngày tiền về" : pays.length ? "Không có dòng nào ghi mã đơn này" : "Không có tiền về", waiting));
+const sum = (rows, key) => rows.reduce((total, r) => total + r[key], 0);
+
+function node(title, rows, empty, calm) {
+  const found = rows.flat().filter(Boolean);
+  return h("div", { className: found.length ? "node" : calm ? "node none calm" : "node none" },
+    h("h3", {}, title), found.length ? found : h("p", { className: calm ? "soft" : "bad" }, empty));
+}
+
+// Mỗi đơn hoặc mỗi lô là một chuỗi các nguồn. `ends` là các ô, `links` là tình trạng chỗ nối.
+function chain(found) {
+  const { order, batch, settlement, bank } = found.facts;
+  const late = found.label.includes("timing");
+  const lines = bank.map((b) => [
+    h("p", { className: "sum" }, money(b.amount)),
+    h("p", {}, `Về ngày ${day(b.booked)}`),
+    h("p", {}, h("code", {}, b.line_id)),
+  ]);
+  if (batch) {
+    const link = sum(bank, "amount") === batch.net ? "" : late ? "wait" : "broken";
+    return draw([link],
+      node("File quyết toán", [
+        h("p", { className: "sum" }, money(batch.net)),
+        h("p", {}, `${batch.count.toLocaleString("vi-VN")} giao dịch qua ${CHANNELS[batch.channel]}`),
+        h("p", {}, `Hẹn chuyển ngày ${day(batch.payout)}`),
+      ]),
+      node("Ngân hàng", lines, late ? "Chưa đến ngày tiền về" : "Không có dòng nào mang mã lô này", late));
+  }
+  const refunded = order?.status === "refunded";
+  const expected = order && (refunded ? 0 : order.amount);
+  const first = node("Đơn hàng", order ? [
+    h("p", { className: "sum" }, money(order.amount)),
+    h("p", {}, `Đặt ngày ${day(order.created)}, trả ${order.channel === "transfer" ? "bằng" : "qua"} ${CHANNELS[order.channel]}`),
+    h("p", {}, refunded ? "Ghi là đã hoàn tiền" : "Ghi là đã thanh toán"),
+  ] : [], "Không có đơn nào mang mã này");
+  if (order?.channel === "transfer") {
+    const link = bank.length && sum(bank, "amount") === expected ? "" : late ? "wait" : "broken";
+    const none = late ? "Chưa hết hạn chuyển khoản" : found.facts.shared.length ? "Chỉ có khoản ghi chung với đơn khác" : "Không có dòng nào ghi mã đơn này";
+    return draw([link], first, node("Ngân hàng", lines, none, late));
+  }
+  const wrong = settlement.some((s) => s.fee !== s.agreed);
+  const second = found.batches.some((b) => b.bad && b.booked) ? "broken" : found.batches.every((b) => b.booked) ? "" : "wait";
+  const links = [settlement.length && sum(settlement, "gross") === expected && !wrong ? "" : "broken"];
+  const ends = [first, node("Cổng thanh toán", settlement.map((s) => [
+    h("p", { className: "sum" }, money(s.gross)),
+    h("p", {}, `${s.type === "refund" ? "Hoàn tiền" : "Khách trả"} ngày ${day(s.paid)}`),
+    s.fee !== s.agreed ? h("p", { className: "bad" }, `Phí ${money(s.fee)}, hợp đồng ${money(s.agreed)}`)
+      : s.fee > 0 && h("p", {}, `Phí ${money(s.fee)}`),
+  ]), "Cổng không có giao dịch")];
+  if (found.batches.length) {
+    links.push(second);
+    ends.push(node("Ngân hàng, theo lô", found.batches.map((b) => [
+      h("p", { className: "sum" }, money(b.net)),
+      h("p", { className: b.bad && b.booked ? "bad" : "" }, b.booked ? `Về ngày ${day(b.booked)}${b.bad ? ", bị lệch" : ""}` : `Hẹn chuyển ngày ${day(b.payout)}`),
+      h("p", {}, h("code", {}, b.ref)),
+    ])));
+  }
+  return draw(links, ...ends);
+}
+
+const draw = (links, ...ends) =>
+  h("div", { className: `chain of${ends.length}` }, ends.flatMap((end, i) => (i ? [h("div", { className: `link ${links[i - 1]}` }), end] : [end])));
+
+function leftOut({ facts: { batch, settlement } }) {
+  if (!batch || !settlement.length) return null;
+  return h("section", {},
+    h("h3", {}, "Giao dịch có số tiền đúng bằng phần thiếu"),
+    h("div", { className: "lines" }, settlement.map((s) =>
+      h("div", { className: "line" }, h("p", {}, h("code", {}, `${s.txn_id} ${s.ref}`)),
+        h("p", { className: "soft" }, `${money(s.gross)}, trừ phí ${money(s.fee)} còn ${money(s.net)}, khách trả ngày ${day(s.paid)}`)))));
+}
+
+const lineBox = (l, note = "", picked = false) =>
+  h("div", { className: picked ? "line pick" : "line" }, h("p", {}, memo(l)),
+    h("p", { className: "soft" }, `${l.line_id} · ${money(l.amount)} ngày ${day(l.booked)}`, note && ` · ${note}`));
+
+function shared({ facts }) {
+  if (!facts.shared.length) return null;
+  return h("section", {}, h("h3", {}, "Tiền về ghi nhiều mã đơn, số tiền không bằng tổng các đơn"),
+    h("div", { className: "lines" }, facts.shared.map((l) => lineBox(l))));
 }
 
 function possible(found) {
@@ -180,20 +236,19 @@ function possible(found) {
   };
   return h("section", {},
     h("h3", {}, "Tiền về đúng ngày, đúng số nhưng không ghi mã đơn"),
-    h("div", { className: "lines" }, lines.map((l) =>
-      h("div", { className: l.line_id === found.bank_id ? "line pick" : "line" },
-        h("p", {}, memo(l)),
-        h("p", { className: "soft" }, `${l.line_id} · ${money(l.amount)} ngày ${day(l.booked)}`, note(l) && ` · ${note(l)}`)))));
+    h("div", { className: "lines" }, lines.map((l) => lineBox(l, note(l), l.line_id === found.bank_id))));
 }
 
-const say = (o) =>
-  o.label === "wrong_ref" ? `Gắn ${o.bank_id} vào đơn` : o.label === "ok" ? "Không phải lỗi" : `${NAMES[o.label]}: ${o.action.toLowerCase()}`;
+// Mỗi lỗi một câu: tên lỗi và việc cần làm.
+const say = ({ label, bank_id, actions }) =>
+  label === "ok" ? ["Không phải lỗi"] : label.split("+").map((kind, i) =>
+    kind === "wrong_ref" ? `Gắn ${bank_id} vào đơn` : `${NAMES[kind]}: ${actions[i].toLowerCase()}`);
 
 function drawCase(found) {
   const el = $("case");
   el.replaceChildren(...[
-    h("div", {}, h("h2", {}, found.customer || "Giao dịch không có đơn"), h("p", { className: "soft" }, h("code", {}, found.ref))),
-    chain(found), possible(found),
+    h("div", {}, h("h2", {}, titleOf(found)), h("p", { className: "soft" }, h("code", {}, found.ref))),
+    chain(found), leftOut(found), shared(found), possible(found),
     found.decision ? decided(found) : verdict(found),
   ].filter(Boolean));
   el.scrollTop = 0;
@@ -202,7 +257,7 @@ function drawCase(found) {
 function decided({ ref, decision: d }) {
   const note = h("textarea", { id: "undo-note" });
   return h("section", { className: "verdict" },
-    h("p", { className: "say" }, d.bank_id ? `Đã gắn ${d.bank_id} vào đơn` : `Đã duyệt: ${NAMES[d.label].toLowerCase()}`),
+    h("p", { className: "say" }, `Đã duyệt: ${nameOf(d.label)}${d.bank_id ? ` ${d.bank_id}` : ""}`),
     h("p", { className: "soft" }, `${d.actor}, ${time(d.at)}${d.note ? `. Ghi chú: ${d.note}` : ""}`),
     h("details", {}, h("summary", {}, "Hủy duyệt"), h("label", { className: "note" }, "Lý do hủy", note),
       h("p", {}, h("button", { type: "button", onclick: guard(() => undo(ref, note.value)) }, "Hủy quyết định này"))));
@@ -222,12 +277,12 @@ function verdict(found) {
     }),
   },
     h("fieldset", {}, h("legend", {}, person ? "Bạn chọn kết luận" : ""),
-      others.map((o, i) => h("label", {}, h("input", { type: "radio", name: "option", value: i }), h("span", {}, say(o)))),
+      others.map((o, i) => h("label", {}, h("input", { type: "radio", name: "option", value: i }), h("span", {}, say(o).join(". ")))),
       h("label", { className: "note" }, "Lý do", note),
       h("div", {}, h("button", { className: person ? "main" : "" }, "Duyệt kết luận này"))));
   if (person) return h("section", { className: "verdict person" }, h("p", { className: "say" }, "Chưa đủ căn cứ để đề xuất"), h("p", {}, found.reason), pick);
   return h("section", { className: "verdict" },
-    h("p", { className: "say" }, say(found)),
+    say(found.options[own]).map((line) => h("p", { className: "say" }, line)),
     h("p", {}, found.reason),
     h("p", { className: "soft" }, found.by_model ? "Dựa vào tên mô hình đọc được trong nội dung chuyển khoản, hãy xem lại trước khi duyệt." : "Kết luận bằng luật, không dùng mô hình."),
     h("p", {}, h("button", { id: "approve", type: "button", className: "main", title: "Ctrl + Enter", onclick: guard(() => approve(found, found)) }, "Duyệt đề xuất")),
@@ -250,7 +305,7 @@ async function approveAll(rows) {
   if (!askName()) return;
   const choices = rows.map(({ ref, digest, label, bank_id }) => ({ ref, digest, label, bank_id, note: "" }));
   await api("decide", { choices });
-  toast(`Đã duyệt ${choices.length} đơn.`);
+  toast(`Đã duyệt ${choices.length} mục.`);
   await openFirst();
 }
 
@@ -268,7 +323,7 @@ $("open-audit").onclick = guard(async () => {
   $("health").textContent = problems.length ? problems.join(" ") : `Nguyên vẹn, ${total} dòng, sổ khớp với nhật ký.`;
   $("lines").replaceChildren(...lines.map((l) => h("tr", {},
     h("td", {}, time(l.at)), h("td", {}, l.actor), h("td", {}, h("code", {}, l.ref)),
-    h("td", {}, l.event === "undo" ? "Hủy duyệt" : `Duyệt: ${NAMES[l.detail.label].toLowerCase()} ${l.detail.bank_id}`,
+    h("td", {}, l.event === "undo" ? "Hủy duyệt" : `Duyệt: ${nameOf(l.detail.label)} ${l.detail.bank_id}`,
       l.detail.note && h("p", { className: "soft" }, l.detail.note)))));
   $("audit").showModal();
 });

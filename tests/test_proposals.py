@@ -3,21 +3,19 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from test_recon import D2, ORDER, PAY, REF
+from test_recon import ORDER, PAID, REF
 
 from recon.baseline import by_names
 from recon.match import reconcile
-from recon.models import MISSING_RECORD, UNKNOWN, WRONG_REF, BankLine
+from recon.models import MISSING_RECORD, UNKNOWN, WRONG_REF
 from recon.proposals import Book, Reading, cut_short, is_clear, same_person
 
-OURS = BankLine("FT5", D2, 489_000, "C AN CK TIEN DON HANG")
 OTHER_ORDER = replace(ORDER, ref="DHZZZZZZZZ", customer="Trần Thị An")
-OTHER_PAY = replace(PAY, txn_id="GW2", ref=OTHER_ORDER.ref)
 
 
-def make_book(tmp_path, *memos, orders=(ORDER,), settlement=(PAY,)):
+def make_book(tmp_path, *memos, orders=(ORDER,), settlement=()):
     """Mỗi nội dung là một dòng tiền đúng ngày, đúng số của đơn: FT0, FT1..."""
-    bank = [replace(OURS, line_id=f"FT{i}", memo=m) for i, m in enumerate(memos)]
+    bank = [replace(PAID, line_id=f"FT{i}", memo=m) for i, m in enumerate(memos)]
     return Book(reconcile(list(orders), list(settlement), bank), tmp_path / "names-x.jsonl")
 
 
@@ -234,7 +232,7 @@ def test_an_order_without_a_customer_name_needs_a_person(tmp_path):
 
 
 def test_payment_that_fits_two_customers_needs_a_person(tmp_path):
-    both = {"orders": (ORDER, OTHER_ORDER), "settlement": (PAY, OTHER_PAY)}
+    both = {"orders": (ORDER, OTHER_ORDER)}
     book = make_book(tmp_path, "C AN CK", **both)
     read(book, "FT0", "AN")
     assert {p.ref: p.label for p in book.proposals()} == {REF: UNKNOWN, OTHER_ORDER.ref: UNKNOWN}
@@ -247,7 +245,7 @@ def test_payment_that_fits_two_customers_needs_a_person(tmp_path):
 
 
 def test_lines_linked_by_the_rules_are_not_read_again(tmp_path):
-    both = {"orders": (ORDER, OTHER_ORDER), "settlement": (PAY, OTHER_PAY)}
+    both = {"orders": (ORDER, OTHER_ORDER)}
     book = make_book(tmp_path, "CTT DHZZZZZZZY", "C VY CK", **both)
     assert list(book.unread()) == ["FT1"]
     assert read(book, "FT0", "") == "không phải dòng đang cần đọc"

@@ -42,7 +42,7 @@ def print_errors(book: Book, guesses: list[Prediction], truth: list[Truth]) -> N
             continue
         print(f"- {guess.ref}, khách {case.order.customer if case.order else 'không có'}:")
         print(f"  đáp án {answer.label} {answer.bank_ids}, kết luận {guess.label} {guess.bank_id}")
-        for line in book.result.by_money.get(case.due, []):
+        for line in book.result.near(case):
             read = book.readings.get(line.line_id)
             print(f"  {line.line_id} {line.memo!r} đọc là {read and read.model_dump()}")
 

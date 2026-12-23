@@ -109,6 +109,12 @@ def by_bank(rng: random.Random, text: str, holder: str) -> str:
     return f"{head}.{text}.CT tu {account} {holder} toi 1012345678 CTY ABC"
 
 
+def with_ref(rng: random.Random, ref: str, holder: str) -> str:
+    """Khách ghi đúng mã đơn như được hướng dẫn; trả nhiều đơn một lần thì `ref` là nhiều mã."""
+    text = rng.choice(("{}", "{} thanh toan", "Thanh toan don hang {}", "TT {}")).format(ref)
+    return by_bank(rng, text, holder) if rng.random() < 0.25 else text
+
+
 def write(rng: random.Random, person: str, other: str, trap_for: str = "") -> Memo:
     """Một khoản tiền trả cho `person`. `trap_for` là khách dễ bị nhận nhầm khoản này."""
     ho, dem, ten = bank_name(person).split()
@@ -121,6 +127,8 @@ def write(rng: random.Random, person: str, other: str, trap_for: str = "") -> Me
         or (shows == "ten" and ten in TITLES and "{xung}" not in text)
     ):
         text, _, shows = rng.choice(kind).partition("|")
+    if shows == "h d ten" and ho[0] + dem[0] == "NG":
+        shows = "h ten"  # "NG ANH": Nguyễn G. Anh hay Nguyễn Anh?
     goods = rng.choice((*PLAIN_GOODS, *GOODS.values()))
     if trap_for and rng.random() < 0.5:
         goods = GOODS.get(bank_name(trap_for).split()[-1], goods)

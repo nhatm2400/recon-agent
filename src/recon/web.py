@@ -18,11 +18,12 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from .ledger import Choice, Ledger, Refused
-from .models import ACTIONS, KINDS, OK, UNKNOWN, bank_name, contract_fee
+from .models import KINDS, OK, UNKNOWN, actions_for, bank_name, contract_fee
 
 PAGE = Path(__file__).parent / "page"
 PAGE_SIZE = 50
-GROUPS = (UNKNOWN, *reversed(KINDS))
+SEVERAL = "several"  # đơn có nhiều lỗi
+GROUPS = (UNKNOWN, SEVERAL, *reversed(KINDS))
 CHOICES = TypeAdapter(list[Choice])
 COLUMNS = "ma_don khach so_tien ket_luan viec_can_lam dong_tien nguoi_duyet luc ghi_chu".split()
 
@@ -54,10 +55,19 @@ def build_app(ledger: Ledger, hosts: tuple[str, ...] = ("127.0.0.1", "localhost"
     book = ledger.book
     proposals = {p.ref: p for p in book.proposals()}
     claimed = {p.bank_id: p.ref for p in proposals.values() if p.bank_id}
+    batches = {c.ref: c for c in (*book.result.matched, *book.result.cases) if c.is_batch}
 
     def amount(ref: str) -> int:
         case = book.cases[ref]
+        if case.is_batch:
+            return book.batch_total(case)["net"]
         return case.order.amount if case.order else case.settlement[0].gross
+
+    def batch_of(ref: str) -> dict:
+        """Lô tiền chứa giao dịch của một đơn: đã về ngân hàng chưa, có lệch không."""
+        case = batches[ref]
+        booked = case.bank[0].booked if case.bank else None
+        return {"ref": ref, **book.batch_total(case), "booked": booked, "bad": ref in book.cases}
 
     def by_model(ref: str) -> bool:
         """Đề xuất này có dựa vào tên mô hình đọc được không, hay luật đã đủ."""
@@ -75,6 +85,7 @@ def build_app(ledger: Ledger, hosts: tuple[str, ...] = ("127.0.0.1", "localhost"
         return {
             **asdict(proposals[ref]),
             "customer": case.order.customer if case.order else "",
+            "batch": book.batch_total(case) if case.is_batch else None,
             "amount": amount(ref),
             "by_model": by_model(ref),
             "digest": ledger.digest(ref),
@@ -87,7 +98,8 @@ def build_app(ledger: Ledger, hosts: tuple[str, ...] = ("127.0.0.1", "localhost"
         waiting = {label: [] for label in GROUPS}
         for ref in order:
             if ref not in decisions:
-                waiting[proposals[ref].label].append(ref)
+                label = proposals[ref].label
+                waiting[SEVERAL if "+" in label else label].append(ref)
         done = sorted(decisions, key=lambda ref: decisions[ref].at, reverse=True)
         refs = done if group == "done" else waiting.get(group, [])
         if find := bank_name(find).strip():
@@ -104,7 +116,7 @@ def build_app(ledger: Ledger, hosts: tuple[str, ...] = ("127.0.0.1", "localhost"
     def case(request: Request) -> Response:
         ref = request.path_params["ref"]
         if ref not in book.cases:
-            raise HTTPException(404, f"{ref} không phải đơn đang bị lệch")
+            raise HTTPException(404, f"{ref} không phải đơn hay lô đang bị lệch")
         decisions = ledger.decisions()
         linked = {d.bank_id: d.ref for d in decisions.values() if d.bank_id}
         facts = book.facts(ref)
@@ -114,14 +126,16 @@ def build_app(ledger: Ledger, hosts: tuple[str, ...] = ("127.0.0.1", "localhost"
             line["reading"] = reading and reading.model_dump()
             line["linked_to"] = linked.get(line_id, "")
             line["claimed_by"] = claimed.get(line_id, "")
-        found = book.cases[ref].order
+        for s in facts["settlement"]:
+            s["agreed"] = contract_fee(s["gross"], s["channel"]) if s["type"] == "payment" else 0
+        ours = {} if facts["batch"] else {s["batch_id"]: None for s in facts["settlement"]}
         return Json(
             {
                 **row(ref, decisions.get(ref)),
                 "facts": facts,
-                "agreed_fee": contract_fee(found.amount) if found else None,
+                "batches": [batch_of(batch) for batch in ours],
                 "options": [
-                    {"label": label, "bank_id": bank_id, "action": ACTIONS.get(label, "")}
+                    {"label": label, "bank_id": bank_id, "actions": actions_for(label)}
                     for label, bank_id in book.options(ref)
                 ],
             }
@@ -158,7 +172,7 @@ def build_app(ledger: Ledger, hosts: tuple[str, ...] = ("127.0.0.1", "localhost"
         writer.writerow(COLUMNS)
         for d in ledger.decisions().values():
             found = book.cases[d.ref].order
-            action = ACTIONS.get(d.label, "Không phải lỗi" if d.label == OK else "")
+            action = "Không phải lỗi" if d.label == OK else ". ".join(actions_for(d.label))
             customer = found.customer if found else ""
             cells = (d.ref, customer, str(amount(d.ref)), d.label, action, d.bank_id)
             writer.writerow(map(safe_cell, (*cells, d.actor, d.at, d.note)))

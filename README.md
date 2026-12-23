@@ -2,7 +2,7 @@
 
 Đối soát ba nguồn: đơn hàng, file quyết toán của cổng thanh toán và sao kê ngân hàng. Luật cố định khớp phần rõ ràng. Phần còn lại cần đọc hiểu nội dung chuyển khoản thì giao cho agent. Agent chỉ đề xuất; con người duyệt thì hệ thống mới ghi sổ.
 
-**Trạng thái:** agent đã đo xong: đúng 235/245 case khó trên 25.000 đơn chưa từng dùng để sửa, không gắn nhầm khoản nào (chi tiết ở phần [Kết quả](#kết-quả)). Phần duyệt, ghi sổ và giao diện chạy trên máy đã có. Chưa có bản chạy thử công khai.
+**Trạng thái:** agent đã đo xong: đúng 235/245 case khó trên 25.000 đơn chưa từng dùng để sửa, không gắn nhầm khoản nào (chi tiết ở phần [Kết quả](#kết-quả)). Phần duyệt, ghi sổ và giao diện chạy trên máy đã có. Dữ liệu nay có nhiều kênh thanh toán; agent chưa được đo lại bằng mô hình thật trên dữ liệu này. Chưa có bản chạy thử công khai.
 
 | Bước | Nội dung | Trạng thái |
 |---|---|---|
@@ -10,7 +10,8 @@
 | 2 | Agent đọc nội dung chuyển khoản qua MCP, chỉ có quyền đọc và đề xuất | Xong |
 | 3 | Duyệt, ghi sổ đúng một lần, nhật ký, test gây lỗi | Xong |
 | 4 | Giao diện duyệt chạy trên máy | Xong |
-| 5 | Bản chạy thử công khai | Chưa |
+| 5 | Hai cổng thanh toán, chuyển khoản thẳng, tiền về theo lô, đơn có nhiều lỗi | Xong |
+| 6 | Bản chạy thử công khai | Chưa |
 
 ## Chạy thử
 
@@ -41,25 +42,37 @@ Mở giao diện duyệt, có hay không có kết quả của agent đều đư
 python -m recon web               # rồi mở http://127.0.0.1:8000
 ```
 
+## So những gì với nhau
+
+| Khách trả bằng | Phép so |
+|---|---|
+| Cổng thanh toán (`gate_a` phí 2,2%, `gate_b` phí 1,5%) | Đơn hàng với các giao dịch trong file quyết toán: số tiền và phí. Sau đó cả lô giao dịch với một dòng sao kê: tổng tiền và ngày về |
+| Chuyển khoản thẳng (`transfer`) | Đơn hàng với các dòng sao kê ghi mã đơn, về trong ngày đặt hoặc trễ tối đa hai ngày |
+
+Cổng không chuyển tiền theo từng đơn. Mỗi ngày làm việc, cổng gộp các giao dịch thành một lô rồi chuyển một khoản; cuối tuần và ngày lễ dồn vào ngày làm việc kế tiếp.
+
+Luật cộng tổng rồi mới so, nên những chuyện bình thường không bị báo lệch: khách trả làm nhiều lần, trả thừa đã được hoàn lại, chuyển một lần cho nhiều đơn, đơn đã hủy và đã hoàn đủ. Sai một chi tiết thì thành case cần xem xét. Khớp nhầm nguy hiểm hơn bỏ sót, vì case bỏ sót còn có người xem lại.
+
 ## Các loại lệch
 
 | Mã | Nghĩa |
 |---|---|
-| `fee_mismatch` | Cổng thu phí khác hợp đồng (2,2%) |
-| `timing` | Thanh toán đúng ngày cuối kỳ nên tiền về sau ngày chốt sao kê |
-| `duplicate` | Khách trả hai lần cho một đơn |
-| `refund_unrecorded` | Cổng đã hoàn tiền nhưng đơn hàng vẫn ghi đã thanh toán |
-| `missing_record` | Thiếu bản ghi ở cổng hoặc ở ngân hàng |
+| `fee_mismatch` | Cổng thu phí khác hợp đồng |
+| `timing` | Tiền còn có thể về sau ngày chốt sao kê |
+| `duplicate` | Khách trả thừa một lần cho cùng một đơn |
+| `refund_unrecorded` | Đã hoàn tiền nhưng đơn hàng vẫn ghi đã thanh toán |
+| `refund_missing` | Đơn ghi đã hoàn tiền nhưng chưa hoàn, hoặc hoàn thiếu |
+| `amount_mismatch` | Khách trả thiếu hoặc trả dư |
+| `batch_mismatch` | Cổng chuyển về một lô không đúng số tiền hoặc không đúng ngày |
+| `missing_record` | Thiếu bản ghi: không thấy đơn, không thấy giao dịch, hoặc không thấy tiền |
 | `wrong_ref` | Tiền đã về nhưng nội dung chuyển khoản sai hoặc thiếu mã đơn |
 | `unknown` | Dữ liệu không đủ để kết luận, phải có người xem |
 
-Phí đúng hợp đồng không phải là lệch: luật tự trừ phí rồi khớp.
-
-Một đơn chỉ được khớp khi mã đơn, số tiền, phí và ngày tiền về đều đúng ở cả ba nguồn. Sai một chi tiết thì thành case cần xem xét. Khớp nhầm nguy hiểm hơn bỏ sót, vì case bỏ sót còn có người xem lại.
+Một đơn có thể có hai lỗi, khi đó nhãn là hai mã nối bằng dấu cộng, như `amount_mismatch+wrong_ref`. Khách chuyển một lần cho nhiều đơn mà tổng không khớp thì mọi đơn đó đều là `unknown`, vì không biết thiếu của đơn nào.
 
 ## Agent
 
-Luật giải được khoảng 87% số case lệch. Phần còn lại là khi tiền về đúng ngày, đúng số nhưng nội dung không có mã đơn, chỉ có kiểu `chong a chi tra tien binh giu nhiet`. Phải đọc hiểu thì mới biết khoản này của khách tên Chi, không phải của khách tên Bình.
+Luật kết luận được khoảng 69% số case lệch. Phần lớn chỗ còn lại là khách chuyển khoản thẳng mà quên ghi mã đơn, chỉ có kiểu `chong a chi tra tien binh giu nhiet`. Phải đọc hiểu thì mới biết khoản này của khách tên Chi, không phải của khách tên Bình.
 
 ```
 dòng tiền chưa rõ của ai
@@ -106,7 +119,7 @@ Quyết định của người duyệt nằm trong `data/ledger.db` (SQLite). Y�
 
 Có hai bộ, cả hai đều là dữ liệu giả:
 
-- **Bộ sinh tự động** (`python -m recon generate --seed N`): 5.000 đơn, 22 cách viết nội dung chuyển khoản, tên ngân hàng tự thêm vào, tên hàng hóa trông giống tên người (`giay nam`, `son moi`), nhiều khách trùng tên, khoản tiền trùng ngày trùng số của người khác, và cả câu lệnh gài vào nội dung để lừa mô hình.
+- **Bộ sinh tự động** (`python -m recon generate --seed N`): 5.000 đơn qua ba kênh thanh toán, có lô tiền, ngày lễ và đơn hai lỗi; 22 cách viết nội dung chuyển khoản, tên ngân hàng tự thêm vào, tên hàng hóa trông giống tên người (`giay nam`, `son moi`), nhiều khách trùng tên, khoản tiền trùng ngày trùng số của người khác, và cả câu lệnh gài vào nội dung để lừa mô hình.
 - **Hai bộ viết tay** (`python -m recon generate --memos eval/memos.csv --data data-tay`): 90 và 102 nội dung chuyển khoản không theo mẫu của bộ sinh, để kiểm tra mô hình có đọc hiểu thật không. Bộ một đã dùng để tìm lỗi. Bộ hai (`eval/memos_2.csv`) viết sau đó và chỉ dùng cho lần đo chốt.
 
 Ba con số cần nhìn:
@@ -119,7 +132,7 @@ Seed nào đã dùng để tìm lỗi thì không dùng để đo nữa.
 
 ## Kết quả
 
-Lần đo chốt chạy đúng một lần, tại commit `8d28205`, với gemini-3.1-flash-lite, trên dữ liệu chưa từng dùng để sửa gì:
+Mọi số đo ở phần này là trên dữ liệu trước khi thêm nhiều kênh thanh toán. Lần đo chốt chạy đúng một lần, tại commit `8d28205`, với gemini-3.1-flash-lite, trên dữ liệu chưa từng dùng để sửa gì:
 
 | Dữ liệu | Cách làm | Nhóm khó | Gắn nhầm tiền |
 |---|---|---|---|
@@ -141,6 +154,13 @@ Hai mốc để so, tính trên 60 bộ dữ liệu (seed 200 đến 259, 300.00
 | Nếu mọi tên đều được đọc đúng | 3.088/3.088 | 0 |
 
 Dòng thứ hai cho biết phần code phía sau mô hình không tự gây lỗi trên dữ liệu này: lỗi còn lại, nếu có, là do đọc sai tên.
+
+Trên dữ liệu nhiều kênh, 300 bộ (seed 200 đến 499, 1,5 triệu đơn):
+
+| Cách làm | Nhóm khó | Gắn nhầm tiền |
+|---|---|---|
+| Luật và so tên, không dùng mô hình | 14.717/22.495 (65,4%) | 2.799 |
+| Nếu mọi tên đều được đọc đúng | 22.495/22.495 | 0 |
 
 ### Đường đi tới kết quả này
 
@@ -171,9 +191,10 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 - Dữ liệu là giả và do cùng người viết luật sinh ra. Kết quả không cho biết độ chính xác trên dữ liệu thật.
 - Phần người gửi tự viết trong nội dung chuyển khoản được gửi tới Gemini, trong đó có tên người. Dữ liệu ở đây là giả; với dữ liệu thật phải che hoặc dùng mô hình nội bộ.
 - Mới tách được tên chủ tài khoản trong nội dung kiểu Vietcombank (`MBVCB...CT tu`). Ngân hàng khác ghi kiểu khác thì mô hình đọc nguyên cả dòng.
-- Mỗi giao dịch ứng với một dòng sao kê, và nội dung khách viết được giữ nguyên. Nhiều cổng thật chuyển gộp một khoản cho cả ngày; trường hợp này chưa làm.
-- Tiền luôn về sau một ngày, chưa tính cuối tuần và ngày lễ.
-- Mỗi đơn có tối đa một lỗi. Chưa có đơn vừa lệch phí vừa sai mã.
+- Cổng chuyển tiền vào ngày làm việc kế tiếp là giả định của bộ dữ liệu, mỗi hợp đồng thật có thể khác.
+- Ngày lễ là danh sách ghi sẵn trong `models.py` cho kỳ này, phải tự cập nhật theo năm.
+- Mỗi lô tiền phải về bằng một dòng sao kê và ghi đúng mã lô. Cổng chuyển một lô làm nhiều lần thì bị báo lệch.
+- Dữ liệu thử có tối đa hai lỗi trên một đơn.
 - Giao diện chưa có đăng nhập nên chỉ dùng cho một người trên một máy.
 - Người có toàn quyền trên file `ledger.db` vẫn viết lại được cả chuỗi nhật ký. Muốn phát hiện thì phải lưu mã chốt mà `verify` in ra ở một nơi khác.
 - Các loại lệch dựng theo cách đối soát phổ biến, chưa kiểm với kế toán thật.

@@ -2,23 +2,43 @@
 
 import csv
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 PERIOD_START = date(2026, 11, 1)
 CUTOFF = date(2026, 11, 30)  # sao kê chỉ có giao dịch đến hết ngày này
-FEE_PERMILLE = 22  # phí cổng theo hợp đồng: 2,2%
+# Kênh thanh toán và phí theo hợp đồng, phần nghìn. Khách chuyển khoản thẳng thì không mất phí.
+TRANSFER = "transfer"
+CHANNELS = {"gate_a": 22, "gate_b": 15, TRANSFER: 0}
+PAY_DAYS = 2  # khách chuyển khoản ngay trong ngày đặt, hoặc trễ tối đa chừng này ngày
+# Ngày lễ cổng không chuyển tiền, cập nhật theo từng năm. 24/11 là ngày nghỉ lễ từ năm 2026.
+HOLIDAYS = {date(2026, 11, 24), date(2027, 1, 1)}
 
 OK = "ok"
 FEE_MISMATCH = "fee_mismatch"
 TIMING = "timing"
 DUPLICATE = "duplicate"
 REFUND_UNRECORDED = "refund_unrecorded"
+REFUND_MISSING = "refund_missing"
 MISSING_RECORD = "missing_record"
+AMOUNT_MISMATCH = "amount_mismatch"
+BATCH_MISMATCH = "batch_mismatch"
 WRONG_REF = "wrong_ref"
 UNKNOWN = "unknown"  # không đủ căn cứ, chuyển người xử lý
-KINDS = (FEE_MISMATCH, TIMING, DUPLICATE, REFUND_UNRECORDED, MISSING_RECORD, WRONG_REF)
+# Một đơn có thể có nhiều lỗi, khi đó nhãn là các mã dưới đây nối bằng dấu + theo đúng thứ tự này.
+KINDS = (
+    FEE_MISMATCH,
+    TIMING,
+    DUPLICATE,
+    REFUND_UNRECORDED,
+    REFUND_MISSING,
+    BATCH_MISMATCH,
+    AMOUNT_MISMATCH,
+    MISSING_RECORD,
+    WRONG_REF,
+)
 
 # Việc cần làm do code quyết định theo loại lệch, mô hình không tự nghĩ ra hành động.
 ACTIONS = {
@@ -26,14 +46,33 @@ ACTIONS = {
     TIMING: "Chờ sao kê kỳ sau",
     DUPLICATE: "Tạo yêu cầu hoàn khoản trả thừa",
     REFUND_UNRECORDED: "Cập nhật đơn thành đã hoàn tiền",
-    MISSING_RECORD: "Tra soát với cổng hoặc ngân hàng",
+    REFUND_MISSING: "Hoàn tiền cho khách",
+    BATCH_MISMATCH: "Đối chiếu lại lô với cổng",
+    AMOUNT_MISMATCH: "Thu thêm hoặc trả lại phần chênh",
+    MISSING_RECORD: "Tra soát với cổng, ngân hàng hoặc khách",
     WRONG_REF: "Gắn dòng sao kê vào đơn",
     UNKNOWN: "Chuyển người xử lý",
 }
 
 
-def contract_fee(amount: int) -> int:
-    return (amount * FEE_PERMILLE + 500) // 1000
+def label_of(kinds: Iterable[str]) -> str:
+    return "+".join(sorted(kinds, key=KINDS.index))
+
+
+def actions_for(label: str) -> list[str]:
+    return [ACTIONS[kind] for kind in label.split("+") if kind in ACTIONS]
+
+
+def contract_fee(amount: int, channel: str) -> int:
+    return (amount * CHANNELS[channel] + 500) // 1000
+
+
+def payout_day(paid: date) -> date:
+    """Cổng gộp giao dịch rồi chuyển vào ngày làm việc kế tiếp: cuối tuần dồn vào thứ Hai."""
+    day = paid + timedelta(days=1)
+    while day.weekday() >= 5 or day in HOLIDAYS:
+        day += timedelta(days=1)
+    return day
 
 
 def bank_name(name: str) -> str:
@@ -48,19 +87,29 @@ class Order:
     created: date
     customer: str
     amount: int
+    channel: str  # một trong CHANNELS
     status: str  # paid | refunded
+
+    @property
+    def pay_days(self) -> list[date]:
+        """Những ngày mà khoản khách chuyển cho đơn này có thể về."""
+        return [self.created + timedelta(days=i) for i in range(PAY_DAYS + 1)]
 
 
 @dataclass(frozen=True)
 class Settlement:
+    """Một giao dịch trong file quyết toán của cổng. Cổng chuyển tiền gộp theo lô."""
+
     txn_id: str
+    batch_id: str
+    channel: str
     ref: str
     type: str  # payment | refund
     paid: date
     gross: int  # âm nếu là hoàn tiền
     fee: int
     net: int
-    payout: date  # ngày cổng hẹn chuyển tiền về ngân hàng
+    payout: date  # ngày cổng hẹn chuyển cả lô về ngân hàng
 
 
 @dataclass(frozen=True)
@@ -73,10 +122,10 @@ class BankLine:
 
 @dataclass(frozen=True)
 class Truth:
-    ref: str
+    ref: str  # mã đơn hoặc mã lô
     label: str
     hard: bool
-    bank_ids: tuple[str, ...]  # các dòng sao kê thật sự thuộc về đơn này
+    bank_ids: tuple[str, ...]  # các dòng sao kê thật sự thuộc về đơn hoặc lô này
 
 
 _PARSE = {
@@ -86,15 +135,20 @@ _PARSE = {
     bool: {"True": True, "False": False}.__getitem__,
     tuple[str, ...]: lambda s: tuple(s.split(";")) if s else (),
 }
-_ALLOWED = {(Order, "status"): {"paid", "refunded"}, (Settlement, "type"): {"payment", "refund"}}
+_ALLOWED = {
+    (Order, "status"): {"paid", "refunded"},
+    (Order, "channel"): set(CHANNELS),
+    (Settlement, "channel"): set(CHANNELS) - {TRANSFER},
+    (Settlement, "type"): {"payment", "refund"},
+}
 
 
-def write_csv(path: Path, rows: list) -> None:
+def write_csv(path: Path, rows: list, cls: type) -> None:
     with path.open("w", encoding="utf-8", newline="") as f:
         out = csv.writer(f)
-        out.writerow(rows[0].__dataclass_fields__)
+        out.writerow(cls.__dataclass_fields__)
         for row in rows:
-            values = [getattr(row, name) for name in row.__dataclass_fields__]
+            values = [getattr(row, name) for name in cls.__dataclass_fields__]
             out.writerow([";".join(v) if isinstance(v, tuple) else v for v in values])
 
 
