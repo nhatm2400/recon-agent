@@ -2,13 +2,13 @@
 
 Đối soát ba nguồn: đơn hàng, file quyết toán của cổng thanh toán và sao kê ngân hàng. Luật cố định khớp phần rõ ràng. Phần còn lại cần đọc hiểu nội dung chuyển khoản thì giao cho agent. Agent chỉ đề xuất; con người duyệt thì hệ thống mới ghi sổ.
 
-**Trạng thái:** agent đã đo xong: đúng 235/245 case khó trên 25.000 đơn chưa từng dùng để sửa, không gắn nhầm khoản nào (chi tiết ở phần [Kết quả](#kết-quả)). Chưa có bước duyệt, chưa ghi sổ.
+**Trạng thái:** agent đã đo xong: đúng 235/245 case khó trên 25.000 đơn chưa từng dùng để sửa, không gắn nhầm khoản nào (chi tiết ở phần [Kết quả](#kết-quả)). Phần duyệt và ghi sổ đã có, chưa có giao diện.
 
 | Bước | Nội dung | Trạng thái |
 |---|---|---|
 | 1 | Sinh dữ liệu giả có đáp án, khớp bằng luật, bộ chấm điểm | Xong |
 | 2 | Agent đọc nội dung chuyển khoản qua MCP, chỉ có quyền đọc và đề xuất | Xong |
-| 3 | Duyệt, ghi sổ đúng một lần, nhật ký, test gây lỗi | Chưa |
+| 3 | Duyệt, ghi sổ đúng một lần, nhật ký, test gây lỗi | Xong |
 | 4 | Giao diện duyệt, bản chạy thử công khai | Chưa |
 
 ## Chạy thử
@@ -72,6 +72,20 @@ dòng tiền chưa rõ của ai
 - Các trường hợp sau luôn chuyển người xử lý: hai khách cùng khớp một dòng; có dòng không ghi tên ai; `CHI ck tien` (chị nào đó hay khách tên Chi?); `vo Khoi ck` (vợ của Khôi hay Võ Khôi?); khách có tên trong nội dung nhưng tiền lại trả cho người khác; đọc 4 lượt vẫn không hợp lệ.
 - Nội dung chuyển khoản do người lạ viết nên chỉ được coi là dữ liệu. Dòng nào nói về cách đọc hay về các dòng khác, thay vì nói về khoản tiền của chính nó, thì cũng chuyển người.
 - MCP server không có công cụ ghi sổ và không đọc file đáp án. Nếu mô hình bị lừa, điều tệ nhất xảy ra là một đề xuất sai để người duyệt xem.
+
+## Duyệt và ghi sổ
+
+Quyết định của người duyệt nằm trong `data/ledger.db` (SQLite). Yêu cầu là ghi đúng một lần, và lần ghi nào cũng truy lại được.
+
+- Mỗi đơn có một quyết định, mỗi dòng tiền chỉ gắn cho một đơn. Ràng buộc nằm ở cơ sở dữ liệu nên hai người bấm cùng lúc cũng chỉ một người thắng.
+- Quyết định và nhật ký được ghi trong cùng một giao dịch. Chương trình chết ở bất kỳ câu lệnh nào thì hoặc có đủ cả hai, hoặc không có gì.
+- Bấm lại hay mạng rớt giữa chừng thì gửi lại đúng yêu cầu cũ, kết quả không đổi.
+- Người duyệt gửi kèm dấu băm của số liệu họ đã xem. Số liệu đổi trong lúc đó thì phải xem lại.
+- Chọn khác đề xuất thì phải ghi lý do. Code chỉ cho chọn những kết luận hợp với số liệu.
+- Duyệt nhầm thì hủy rồi duyệt lại. Quyết định cũ vẫn còn trong nhật ký.
+- Nhật ký chỉ ghi thêm, mỗi dòng băm nối với dòng trước. `python -m recon verify` dò cả chuỗi, dựng lại sổ từ nhật ký và so với sổ hiện tại.
+
+`tests/test_ledger.py` gây các lỗi này thật: giết tiến trình ở từng câu lệnh ghi, 24 người cùng duyệt một đơn, sửa trộm từng bảng.
 
 ## Dữ liệu và cách chấm
 
@@ -145,6 +159,7 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 - Mỗi giao dịch ứng với một dòng sao kê, và nội dung khách viết được giữ nguyên. Nhiều cổng thật chuyển gộp một khoản cho cả ngày; trường hợp này chưa làm.
 - Tiền luôn về sau một ngày, chưa tính cuối tuần và ngày lễ.
 - Mỗi đơn có tối đa một lỗi. Chưa có đơn vừa lệch phí vừa sai mã.
+- Người có toàn quyền trên file `ledger.db` vẫn viết lại được cả chuỗi nhật ký. Muốn phát hiện thì phải lưu mã chốt mà `verify` in ra ở một nơi khác.
 - Các loại lệch dựng theo cách đối soát phổ biến, chưa kiểm với kế toán thật.
 
 ## Cấu trúc
@@ -157,6 +172,7 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 | `src/recon/match.py` | Khớp bằng luật |
 | `src/recon/baseline.py` | Phân loại case bằng luật; luật so tên để làm đối thủ của agent |
 | `src/recon/proposals.py` | Kiểm tên mô hình chép ra, so tên và ra đề xuất |
+| `src/recon/ledger.py` | Sổ duyệt và nhật ký |
 | `src/recon/server.py` | MCP server cho agent |
 | `src/recon/agent.py` | Vòng lặp của agent và prompt |
 | `src/recon/gemini.py` | Gọi Gemini qua REST |

@@ -2,7 +2,7 @@
 
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -14,7 +14,9 @@ from .models import (
     CUTOFF,
     DUPLICATE,
     FEE_MISMATCH,
+    KINDS,
     MISSING_RECORD,
+    OK,
     REFUND_UNRECORDED,
     TIMING,
     UNKNOWN,
@@ -200,6 +202,28 @@ class Book:
         with self.path.open("a", encoding="utf-8") as f:
             f.write(reading.model_dump_json() + "\n")
         self.readings[reading.line_id] = reading
+
+    def facts(self, ref: str) -> dict:
+        """Số liệu gốc của một đơn, cùng các khoản tiền đúng ngày, đúng số chưa gắn với đơn nào."""
+        case = self.cases[ref]
+        return {
+            "order": asdict(case.order) if case.order else None,
+            "settlement": [asdict(s) for s in case.settlement],
+            "bank": [asdict(b) for b in case.bank],
+            "possible_bank": [asdict(b) for b in self.result.by_money.get(case.due, [])],
+        }
+
+    def options(self, ref: str) -> list[tuple[str, str]]:
+        """Những kết luận người duyệt được chọn. `ok` nghĩa là họ cho rằng đây không phải lỗi."""
+        case, rule = self.cases[ref], self.rules[ref]
+        if case.due:
+            lines = self.result.by_money.get(case.due, [])
+            found = [(WRONG_REF, b.line_id) for b in lines] + [(MISSING_RECORD, "")]
+        elif rule.label != UNKNOWN:
+            found = [(rule.label, "")]
+        else:
+            found = [(kind, "") for kind in KINDS if kind != WRONG_REF]
+        return [*found, (OK, "")]
 
     def proposals(self) -> list[Proposal]:
         return [self.propose(ref) for ref in self.cases]

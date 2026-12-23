@@ -130,7 +130,8 @@ def test_command_line_from_data_to_score(tmp_path, monkeypatch, capsys):
     out = recon("run", "--errors")
     assert "## Chỉ luật" in out and "## Luật và agent gia" in out
     assert "kết luận unknown" in out and "'payee': ''" in out
-    with pytest.raises(SystemExit, match="đang có kết quả của agent"):
+    assert "0 quyết định" in recon("verify")
+    with pytest.raises(SystemExit, match="đang có kết quả đọc hoặc sổ duyệt"):
         recon("generate")
 
 
