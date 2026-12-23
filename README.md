@@ -1,20 +1,24 @@
 # recon-agent
 
-Đối soát ba nguồn: đơn hàng, file quyết toán của cổng thanh toán và sao kê ngân hàng. Luật cố định khớp phần rõ ràng. Phần còn lại cần đọc hiểu nội dung chuyển khoản thì giao cho agent. Agent chỉ đề xuất; con người duyệt thì hệ thống mới ghi sổ.
+Đối soát đơn hàng, file quyết toán của cổng thanh toán và sao kê ngân hàng. Luật cố định khớp phần rõ ràng. Phần phải đọc hiểu nội dung chuyển khoản thì giao cho mô hình AI. Mô hình chỉ đề xuất, có người duyệt thì hệ thống mới ghi sổ, mỗi mục đúng một lần.
 
-**Trạng thái:** agent đúng 389/402 case khó trên 25.000 đơn chưa từng dùng để sửa, không gắn nhầm khoản nào; so tên bằng luật chỉ đúng 268/402 và gắn nhầm 47 khoản (chi tiết ở phần [Kết quả](#kết-quả)). Phần duyệt, ghi sổ và giao diện chạy trên máy đã có; `python -m recon demo` mở thử ngay, không cần khóa API. Đọc được file xuất từ phần mềm bán hàng, cổng thanh toán và ngân hàng, mới thử với file mẫu. Bản chạy thử công khai mới có code, chưa đưa lên mạng.
+![Ba khoản 99.000 đ cùng có thể là của khách Nguyễn Minh Linh, đề xuất chọn khoản ghi "NGUOI NHA LINH CHUYEN HO"](docs/giao-dien.png)
 
-| Bước | Nội dung | Trạng thái |
-|---|---|---|
-| 1 | Sinh dữ liệu giả có đáp án, khớp bằng luật, bộ chấm điểm | Xong |
-| 2 | Agent đọc nội dung chuyển khoản qua MCP, chỉ có quyền đọc và đề xuất | Xong |
-| 3 | Duyệt, ghi sổ đúng một lần, nhật ký, test gây lỗi | Xong |
-| 4 | Giao diện duyệt chạy trên máy | Xong |
-| 5 | Hai cổng thanh toán, chuyển khoản thẳng, tiền về theo lô, đơn có nhiều lỗi | Xong |
-| 6 | Tổng kết kỳ, duyệt chung cả nhóm | Xong |
-| 7 | Khoản chưa về được chờ tiếp ở kỳ sau | Xong |
-| 8 | Đọc file xuất từ phần mềm bán hàng, cổng thanh toán và ngân hàng | Xong, chưa thử với file thật |
-| 9 | Bản chạy thử công khai | Code xong, chưa đưa lên mạng |
+- **Chính xác:** đúng 389/402 case khó trên 25.000 đơn chưa từng dùng để sửa, không gắn nhầm khoản nào. So tên bằng luật chỉ đúng 268/402 và gắn nhầm 47 khoản ([Kết quả](#kết-quả)).
+- **An toàn:** mô hình không có quyền ghi sổ, và khi đọc không được cho biết tên khách đang chờ tiền. Nhật ký duyệt chỉ ghi thêm, sửa trộm một dòng là bị phát hiện ([Duyệt và ghi sổ](#duyệt-và-ghi-sổ)).
+- **Khối lượng lớn:** đối soát 1.000.000 đơn trong khoảng nửa phút. Phần mô hình đọc cho 25.000 đơn tốn khoảng 0,03 USD.
+- **Dữ liệu của bạn:** đọc được file xuất từ phần mềm bán hàng, cổng thanh toán và ngân hàng, mới thử với file mẫu ([Dùng với file của bạn](#dùng-với-file-của-bạn)).
+
+Mọi đơn hàng, tên khách và sao kê trong repo này đều là giả.
+
+```mermaid
+flowchart LR
+  files["Đơn hàng<br>Cổng thanh toán<br>Sao kê"] --> rules[Luật khớp]
+  rules -->|khớp| done[Xong]
+  rules -->|lệch| propose[Đề xuất]
+  rules -->|tiền của ai?| model["Mô hình đọc tên<br>Code so tên"]
+  model --> propose --> person["Người duyệt<br>Ghi sổ"]
+```
 
 ## Chạy thử
 
@@ -152,9 +156,7 @@ Quyết định của người duyệt nằm trong `data/ledger.db` (SQLite). Y�
 
 `python -m recon web` mở một trang chạy trên máy. Mỗi đơn lệch được vẽ thành một chuỗi: đơn hàng, cổng thanh toán, ngân hàng. Chỗ nào số liệu không khớp thì chuỗi đứt ở đó. Bên dưới là các dòng tiền có thể thuộc về đơn, tên mô hình đọc được trong nội dung, đề xuất và lý do.
 
-![Ba khoản 99.000 đ cùng có thể là của khách Nguyễn Minh Linh, đề xuất chọn khoản ghi "NGUOI NHA LINH CHUYEN HO"](docs/giao-dien.png)
-
-Hình trên lấy từ lệnh `demo`. Có ba khoản 99.000 đ về đúng những ngày khách này có thể trả, không khoản nào ghi mã đơn. Khoản thứ hai do người nhà của Linh chuyển hộ nên tiền là của Linh. Khoản thứ ba đi từ tài khoản của Nguyễn Hữu Toàn, nhưng nội dung là `VY nho NGUYEN HUU TOAN ck` nên được đề xuất cho đơn của khách tên Vy.
+Hình ở đầu trang lấy từ lệnh `demo`. Có ba khoản 99.000 đ về đúng những ngày khách này có thể trả, không khoản nào ghi mã đơn. Khoản thứ hai do người nhà của Linh chuyển hộ nên tiền là của Linh. Khoản thứ ba đi từ tài khoản của Nguyễn Hữu Toàn, nhưng nội dung là `VY nho NGUYEN HUU TOAN ck` nên được đề xuất cho đơn của khách tên Vy.
 
 - Đề xuất do luật đưa ra thì duyệt chung được cả nhóm, dù nhóm có vài trăm mục. Nhóm đổi từ lúc người duyệt mở trang thì máy chủ không nhận, phải xem lại.
 - Đề xuất dựa vào mô hình thì phải xem từng đơn. Máy chủ cũng chặn chứ không chỉ ẩn nút.
@@ -187,6 +189,26 @@ python -m recon web --data data/2026-12
 - Bảng tổng kết của kỳ sau có dòng "Kỳ trước chuyển sang", đúng bằng dòng "Tiền về kỳ sau" của kỳ trước.
 - Một đơn có mặt ở cả hai kỳ, ví dụ quên thay file của tháng trước, thì chương trình dừng chứ không cộng hai lần.
 - Đã kiểm trên 24 chuỗi bốn tháng liền (480.000 đơn): khoản mang sang đúng với đáp án và bảng tổng kết khớp ở mọi tháng, với điều kiện mọi tên đều được đọc đúng.
+
+### Hỏi bằng trợ lý AI
+
+`python -m recon mcp` là một MCP server, để trợ lý AI trên máy bạn trả lời những câu như "tháng này lệch nhiều nhất ở đâu?", "khoản nào cần xử lý trước?". Trong Claude Desktop, vào Settings, tab Developer, bấm Edit Config, thêm đoạn dưới rồi khởi động lại ứng dụng:
+
+```json
+{
+  "mcpServers": {
+    "recon": {
+      "command": "C:\\recon-agent\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "recon", "mcp", "--data", "C:\\recon-agent\\data-demo"]
+    }
+  }
+}
+```
+
+- Trợ lý chỉ có ba công cụ để xem: tổng kết kỳ, danh sách mục lệch, số liệu của một mục. Muốn ghi sổ thì vẫn phải có người bấm duyệt trên giao diện.
+- Dòng tiền có dấu hiệu gài câu lệnh thì trợ lý không thấy nội dung, chỉ thấy lời nhắc xem trên giao diện.
+- Trợ lý thấy tên khách và số tiền, nên với dữ liệu thật phải xem nơi cung cấp trợ lý giữ dữ liệu ra sao.
+- Đã kiểm bằng MCP client trong test, chưa thử trong Claude Desktop.
 
 ## Dữ liệu và cách chấm
 
@@ -309,7 +331,7 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 | `src/recon/summary.py` | Tổng kết kỳ, tiền vào chưa đơn nào nhận |
 | `src/recon/web.py`, `src/recon/page/` | Giao diện duyệt |
 | `src/recon/public.py` | Bản chạy thử công khai, mỗi trình duyệt một sổ |
-| `src/recon/server.py` | MCP server cho agent |
+| `src/recon/server.py` | Hai MCP server: cho agent đọc tên, và cho trợ lý AI hỏi về một kỳ |
 | `src/recon/agent.py` | Vòng lặp của agent và prompt |
 | `src/recon/gemini.py` | Gọi Gemini qua REST |
 | `src/recon/score.py` | Chấm điểm |
