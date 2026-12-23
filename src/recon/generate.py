@@ -409,7 +409,7 @@ class Generator:
             [o for o in orders if o.ref in late],
             [s for s in (*self.carried.settlement, *self.settlement) if s.batch_id in late],
             [o for o in reviewed if o.ref not in late and (o.owed or o.created > oldest)],
-            {row.key for row in (*self.carried.settlement, *self.settlement, *self.bank)},
+            self.carried.seen | {row.key for row in (*self.settlement, *self.bank)},
         )
         return made
 

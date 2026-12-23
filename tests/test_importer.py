@@ -257,7 +257,7 @@ def test_settlement_files_as_real_gateways_document_them(tmp_path, layout):
     assert [replace(s, channel="gate_a") for s in found if s.type != "fee"] == rows
     fees = [(s.txn_id, s.batch_id, s.net) for s in found if s.type == "fee"]
     first = rows[0]
-    code = f"PHI-{first.paid:%y%m%d}-{first.payout:%y%m%d}"
+    code = f"PHI-{first.paid:%y%m%d}-{first.payout:%y%m%d}-5500"
     expected = [(code, first.batch_id, -5500), (f"{code}-2", first.batch_id, -5500)]
     assert fees == (expected if layout is antom else [])
 
@@ -382,7 +382,27 @@ def test_bank_lines_get_a_stable_code_when_the_file_has_none(tmp_path):
 def test_lines_that_share_a_code_stay_apart(tmp_path):
     shared = ("sao-ke.csv", "FT26310188", "FT26310015")  # phí ghi chung mã với khoản tiền
     ids = [b.line_id for b in example(tmp_path, shared).bank]
-    assert ids[7:9] == ["FT26310015", "FT26310015-2"]
+    assert ids[7:9] == ["FT26310015", "FT26310015~2"]
+
+
+@pytest.mark.parametrize(
+    ("file", "own", "code", "gone"),
+    [
+        ("quyet-toan.csv", "4088120004", "4088120003", "4088120003;DH-2047;Thanh toán"),
+        ("sao-ke.csv", "FT26310188", "FT26309015", "05/11/2026;FT26309015"),
+    ],
+)
+def test_a_row_has_the_same_key_in_the_next_file(tmp_path, file, own, code, gone):
+    """Khoản hoàn ghi chung mã với khoản khách trả, mà file tháng sau chỉ còn khoản hoàn."""
+    old = example(tmp_path / "a", (file, own, code), ("nhap.toml", "balance = ", "# "))
+    text = (tmp_path / "a/vi-du" / file).read_text(encoding="utf-8")
+    line = next(line for line in text.splitlines(keepends=True) if line.startswith(gone))
+    more = (file, line, ""), ("nhap.toml", "balance = ", "# ")
+    new = example(tmp_path / "b", (file, own, code), *more)
+    before, after = ([*found.settlement, *found.bank] for found in (old, new))
+    lost = {row.key for row in before} - {row.key for row in after}
+    assert len(before) == len(after) + 1 == len({row.key for row in before})
+    assert len(lost) == 1 and code in lost.pop()
 
 
 @pytest.mark.parametrize(

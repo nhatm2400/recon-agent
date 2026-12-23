@@ -85,10 +85,14 @@ class Result:
     matched: list[Case]
     cases: list[Case]  # cần xem xét
     unlinked: list[BankLine]  # dòng sao kê không ghi mã đơn hay mã lô nào
-    total: int  # tổng mọi dòng sao kê
+    bank: list[BankLine]  # cả sao kê
     cutoff: date  # sao kê có đến hết ngày này
     carried: Carried
     known: dict[str, Case]  # mọi đơn và lô tiền, theo mã đã viết liền
+
+    @cached_property
+    def total(self) -> int:
+        return sum(line.amount for line in self.bank)
 
     @cached_property
     def paid_until(self) -> dict[str, date]:
@@ -296,5 +300,4 @@ def reconcile(
         # Đơn cũ chỉ hiện lại khi kỳ này có tiền vào ra, hoặc khi còn nợ khách.
         if not case.past or case.settlement or case.bank or case.shared or case.order.owed:
             split[is_clean(case)].append(case)
-    total = sum(line.amount for line in bank)
-    return Result(split[True], split[False], unlinked, total, cutoff, carried, known)
+    return Result(split[True], split[False], unlinked, bank, cutoff, carried, known)

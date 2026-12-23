@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import pytest
 from test_ledger import choose, make_ledger
-from test_recon import BATCH, D4, GATE, ORDER, PAID, PAY, PAYOUT, REF, REFUND, match
+from test_recon import BATCH, D2, D4, GATE, ORDER, PAID, PAY, PAYOUT, REF, REFUND, match
 
 from recon.generate import Generator
 from recon.ledger import Decision, Ledger
@@ -78,6 +78,10 @@ def test_a_fee_taken_from_the_batch_has_its_own_row(tmp_path):
     waiting = match([], [], [paid], carried=Carried([], [PAY, fee]))  # lô chờ từ kỳ trước
     found = explained(Summary(Book(waiting, tmp_path / "names-x.jsonl")))
     assert found["carried"] == (1, paid.amount) and "charges" not in found
+    late = replace(fee, txn_id=PAY.txn_id, paid=D2)  # phí của kỳ này, ghi chung mã với khoản cũ
+    waiting = match([], [late], [paid], carried=Carried([], [PAY]))
+    found = explained(Summary(Book(waiting, tmp_path / "names-x.jsonl")))
+    assert (found["carried"], found["charges"]) == ((1, PAYOUT.amount), (1, -55_000))
 
 
 def test_a_late_and_short_payout_linked_by_hand(tmp_path):

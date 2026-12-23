@@ -245,6 +245,15 @@ def test_rows_exported_again_are_not_counted_twice(seed, tmp_path, capsys):
     assert found == {t.ref: t.label for t in second.truth if t.label != OK}
 
 
+def test_counted_rows_are_remembered_for_90_days(tmp_path):
+    """Có người lần nào cũng xuất 30 ngày gần nhất, nên file có dòng của vài kỳ trước."""
+    dates = [END - timedelta(days=n) for n in (0, 90, 91)]
+    today, old, older = (replace(PAID, booked=day) for day in dates)
+    carried = Carried([], [], seen={old.key, older.key})
+    ledger = open_ledger(tmp_path, [], [], [today], cutoff=END, carried=carried)
+    assert ledger.waiting().seen == {today.key, old.key}
+
+
 @pytest.mark.parametrize(
     ("name", "row"), [("orders", Order), ("settlement", Settlement), ("bank", BankLine)]
 )

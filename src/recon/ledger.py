@@ -139,9 +139,10 @@ class Ledger:
             old = PastOrder.of(order, received)
             if old.owed or old.created > oldest:
                 past.append(old)
-        lines = [line for case in result.known.values() for line in (*case.bank, *case.shared)]
         paid = (row for case in result.known.values() if case.is_batch for row in case.settlement)
-        seen = {row.key for row in (*lines, *result.unlinked, *paid)}
+        # Khóa của mỗi dòng mở đầu bằng ngày nên so được với ngày.
+        seen = {key for key in result.carried.seen if key > f"{oldest}"}
+        seen |= {row.key for row in (*result.bank, *paid)}
         return Carried(orders, rows, past, seen)
 
     def load(self, db: sqlite3.Connection, ref: str | None = None) -> dict[str, Decision]:

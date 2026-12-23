@@ -196,7 +196,7 @@ python -m recon web --data data/2026-12
 - Các đơn khác trong 90 ngày gần nhất cũng được mang sang, kèm số tiền đã thu. Nhờ vậy đơn tháng 11 mà tháng 12 khách mới trả hàng thì khoản hoàn tiền vẫn tìm được đúng đơn.
 - Khoản còn nợ khách, gồm đơn hủy chưa hoàn tiền và phần khách trả thừa, được kiểm lại ở kỳ sau: thấy tiền ra thì xong, chưa thấy thì báo tiếp, dù đơn đã quá 90 ngày. Đã trả bằng cách khác thì chọn "Không phải lỗi" và ghi lý do, kỳ sau sẽ không hỏi lại.
 - Đơn cũ có mặt lại trong file của kỳ này thì chương trình lấy trạng thái mới chứ không cộng hai lần, nên xuất đơn theo ngày cập nhật cũng được.
-- Sao kê và file của cổng xuất chồng vài ngày với kỳ trước cũng được: dòng nào đã tính thì bỏ qua, không thành khách trả hai lần. File chỉ toàn dòng cũ thì dừng, vì có lẽ bạn quên thay file.
+- Sao kê và file của cổng xuất chồng với các kỳ trước cũng được, như khi lần nào cũng lấy 30 ngày gần nhất: dòng nào đã tính trong 90 ngày qua thì bỏ qua, không thành khách trả hai lần. File chỉ toàn dòng cũ thì dừng, vì có lẽ bạn quên thay file.
 - Đã kiểm trên 24 chuỗi bốn tháng liền (480.000 đơn), theo ba cách xuất file: theo ngày giao dịch, theo ngày chuyển tiền, và chồng hai ngày với kỳ trước. Khoản mang sang, kết luận của từng đơn và bảng tổng kết đều đúng ở mọi tháng, với điều kiện mọi tên đều được đọc đúng.
 
 ### Hỏi bằng trợ lý AI

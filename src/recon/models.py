@@ -11,6 +11,7 @@ from pathlib import Path
 TRANSFER = "transfer"  # khách chuyển khoản thẳng, mọi kênh khác là tên một cổng thanh toán
 PAY_DAYS = 2  # khách chuyển khoản ngay trong ngày đặt, hoặc trễ tối đa chừng này ngày
 KEEP_DAYS = 90  # kỳ sau còn nhớ những đơn đặt trong chừng này ngày, và mọi đơn còn nợ khách
+NTH = "~"  # đứng trước số thứ tự khi vài dòng trong một file chung mã
 # Ngày lễ cổng không chuyển tiền, cập nhật theo từng năm. 24/11 là ngày nghỉ lễ từ năm 2026.
 HOLIDAYS = {date(2026, 11, 24), date(2027, 1, 1)}
 
@@ -75,6 +76,11 @@ def bank_name(name: str) -> str:
     return "".join(c for c in text if not unicodedata.combining(c)).upper()
 
 
+def own_code(code: str) -> str:
+    """Bỏ số thứ tự, vì file kỳ sau có thể không còn đủ các dòng chung mã, hoặc xếp ngược lại."""
+    return code.partition(NTH)[0]
+
+
 @dataclass(frozen=True, slots=True)
 class Order:
     ref: str
@@ -133,7 +139,7 @@ class Settlement:
 
     @property
     def key(self) -> str:
-        return f"{self.channel} {self.txn_id} {self.paid}"
+        return f"{self.paid} {self.channel} {own_code(self.txn_id)} {self.gross}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,7 +151,7 @@ class BankLine:
 
     @property
     def key(self) -> str:
-        return f"{self.line_id} {self.booked}"
+        return f"{self.booked} {own_code(self.line_id)} {self.amount}"
 
 
 @dataclass(frozen=True, slots=True)
