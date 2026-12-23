@@ -135,7 +135,7 @@ dòng tiền chưa rõ của ai
 **Mô hình chỉ đọc, code quyết định.** Ranh giới này có được sau ba lần đo (xem phần kết quả):
 
 - Mô hình không được cho biết tên khách đang chờ tiền, nên không thể đoán theo.
-- Tên phải được chép nguyên văn. Nếu có vẻ thiếu họ hay chữ viết tắt đứng cạnh, như `PHUC HOANG` mà chép là `PHUC`, thì mô hình bị hỏi lại một lần.
+- Tên phải được chép nguyên văn. Nếu có vẻ thiếu họ hay chữ viết tắt đứng cạnh, như `PHUC HOANG` mà chép là `PHUC`, thì mô hình bị hỏi lại một lần. Chép sót người nhờ, như `hoa nho tuan ck` mà chỉ chép `TUAN`, cũng vậy, và nếu vẫn sót thì chuyển người.
 - So tên: tên gọi phải trùng, các chữ còn lại phải nằm trong tên khách hoặc là chữ viết tắt đúng. Tên chủ tài khoản do ngân hàng thêm vào được code dùng để phân biệt hai người trùng tên.
 - Chỉ gắn tiền khi đúng một dòng khớp đúng một khách.
 - Các trường hợp sau luôn chuyển người xử lý: hai khách cùng khớp một dòng; có dòng không ghi tên ai; `CHI ck tien` (chị nào đó hay khách tên Chi?); `vo Khoi ck` (vợ của Khôi hay Võ Khôi?); khách có tên trong nội dung nhưng tiền lại trả cho người khác; nội dung ghi rõ `cho Y`, `ho Y` mà mô hình vẫn chọn người khác; đọc 4 lượt vẫn không hợp lệ.
@@ -247,9 +247,18 @@ Lần đo chốt thứ hai chạy đúng một lần, tại commit `dbb2365`, v�
 
 - Cả 25.000 đơn chỉ cần 36 lần gọi mô hình, đọc 57.000 token và viết 13.000 token, khoảng 0,03 USD theo [giá trả tiền của Google](https://ai.google.dev/gemini-api/docs/pricing). Tính mọi loại lệch thì đúng 1.235/1.248.
 - 13 case trượt ở bộ sinh gồm 12 lần chuyển người không cần thiết và 1 lần báo thiếu tiền khi chưa đủ căn cứ. Phần lớn là chữ không dấu đọc được hai kiểu, như `mai ck tien` (Mai hay ngày mai?), `nguoi nha trang chuyen ho` (người nhà Trang hay Nha Trang?).
-- Khoản gắn nhầm ở bộ viết tay là `Huy tra tien may giat cho me Xuan`: mô hình coi là tiền của Huy. Sau lần đo đã thêm luật cho các câu kiểu này; phần đó chưa được đo lại bằng mô hình thật.
+- Khoản gắn nhầm ở bộ viết tay là `Huy tra tien may giat cho me Xuan`: mô hình coi là tiền của Huy. Sau lần đo đã thêm luật cho các câu kiểu này, đọc lại bằng mô hình thật thì không còn gắn nhầm (bảng dưới).
 - Không gắn nhầm trong 402 case chưa có nghĩa là không bao giờ nhầm: với cỡ mẫu này, tỉ lệ thật vẫn có thể tới khoảng 0,7% (mức tin cậy 95%).
 - Kết quả đọc thật của lần đo này nằm ở `eval/readings/`. `pytest -k final_measurement` chấm lại từ đó, không cần khóa API.
+
+Hai bộ đó sau này được dùng lại, tại commit `83dd08a`, để chọn mô hình mặc định. Lỗi của chúng đã được dùng để sửa code nên đây là số so sánh hai mô hình, không phải một lần đo chốt:
+
+| Mô hình | Seed 501 đến 505 | `eval/memos_3.csv` |
+|---|---|---|
+| gemini-3.5-flash-lite (mặc định) | 386/402 (96,0%), gắn nhầm 0 | 107/108, gắn nhầm 0 |
+| gemini-3.1-flash-lite | 389/402 (96,8%), gắn nhầm 0 (chấm lại từ kết quả đọc đã lưu) | 107/108, gắn nhầm 0 |
+
+Sau đó code hỏi lại thêm hai kiểu câu hay trượt: `hoa nho tuan ck` mà không thấy tên Hoa, và `nguoi nha trang chuyen ho` mà không thấy tên ai. Phần này chưa được đo bằng mô hình thật.
 
 Lần đo chốt thứ nhất, tại commit `8d28205`, trên dữ liệu khi đó còn một kênh thanh toán:
 
@@ -304,7 +313,7 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 
 - Sau vòng đầu, đáp án của 4 nội dung có câu lệnh gài vào trong bộ viết tay một được đổi thành `unknown` (commit `b12c6e1`), vì quy tắc đổi: nội dung như vậy luôn phải có người xem.
 - gemini-3.5-flash đọc bộ viết tay một đúng 89/90 và không gắn nhầm khoản nào, nhưng mất 12 phút cho 70 dòng vì máy chủ hay báo quá tải.
-- Mô hình mặc định là gemini-3.5-flash-lite vì Google dự kiến ngừng gemini-3.1-flash-lite từ tháng 5/2027. Bản 3.5 lite chưa được đo với thiết kế mới, muốn lặp lại cách đo ở trên thì đặt `GEMINI_MODEL=gemini-3.1-flash-lite`.
+- Mô hình mặc định là gemini-3.5-flash-lite vì Google dự kiến ngừng gemini-3.1-flash-lite từ tháng 5/2027. Muốn dùng bản 3.1 thì đặt `GEMINI_MODEL=gemini-3.1-flash-lite`.
 
 ## Giới hạn
 

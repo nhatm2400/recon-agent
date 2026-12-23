@@ -33,6 +33,8 @@ KIN = set("ME MA BO CHA VO CHONG CON CHAU BE DI CAU MO THIM BAN".split())
 MIDDLE_NAMES = set("VAN THI MINH NGOC QUOC THANH GIA HUU DUC XUAN KIM THU BAO DINH CONG".split())
 # Gặp những chữ này thì phần đứng trước không còn thuộc về tên.
 BREAKS = set("CK TIEN CHUYEN KHOAN TRA TT TOAN MUA CHO NHO GUI GIUP CHONG NHA HANG LA TY".split())
+# "nguoi nha trang chuyen ho": người nhà Trang, hay người Nha Trang?
+FAMILY = re.compile(r"\bNGUOI NHA (\w+) (?:CHUYEN|CK|GUI|TRA|TT)\b")
 MARKUP = re.compile(r"[<>{}\[\]\\]")  # người thường không gõ, chỉ để giả thẻ hoặc giả JSON
 # Một tiếng Việt không dấu: HANG là một cái tên, còn VIETDQ là tên Việt ghép với chữ cái đầu.
 SYLLABLE = re.compile(
@@ -135,12 +137,17 @@ def hidden_name(memo: str, names: list[str]) -> str:
     return ""
 
 
+def follows(words: str, memo: str, name: str) -> bool:
+    """Tên này có đứng sau một trong các chữ đó không, có thể kèm danh xưng: "cho me Lan"."""
+    start = rf"\b({words})( ({'|'.join(TITLES | KIN)}))? $"
+    return any(re.search(start, m.string[: m.start()]) for m in spots(memo, name))
+
+
 def is_payee(memo: str, name: str) -> bool:
     """Nội dung nói rõ khoản này của người này: "tra ho Lan", "cho me Lan", "em la Lan"."""
     if name in TITLES and not titled(memo, name):
         return False  # "cho anh Ha": ANH là danh xưng
-    before = rf"\b(CHO|HO|GIUP|LA)( ({'|'.join(TITLES | KIN)}))? $"
-    return any(re.search(before, m.string[: m.start()]) for m in spots(memo, name))
+    return follows("CHO|HO|GIUP|LA", memo, name)
 
 
 def same_person(customer: str, name: str) -> bool:
@@ -250,8 +257,12 @@ class Book:
             return f"có tên {', '.join(names)} mà chưa có payee, khoản này trả cho ai?"
         if hidden := hidden_name(text, names):
             return f"chữ cuối trong '{hidden}' là danh xưng, hay là tên người?"
+        if not names and (family := FAMILY.search(bank_name(text))):
+            return f"trong '{family[0]}', '{family[1]}' có phải tên người không?"
         if not payee:
             return ""
+        if follows("NHO", text, payee):
+            return f"'{payee}' đứng sau 'nho' nên chỉ chuyển giúp, vậy ai là người nhờ?"
         if before("OI", text, payee):
             return f"'{payee} oi' là gọi người nhận tiền, có phải người khác mới là khách?"
         if payee.split()[-1] == "TIEN":
@@ -353,6 +364,8 @@ class Book:
         ours, name = bank_name(customer) == bank_name(holder), reading.payee
         if lacks_given_name(name) or is_word(text, name):
             return ours or None  # không rõ tên thì chỉ tin khi chủ tài khoản chính là khách
+        if follows("NHO", text, name):
+            return None  # "hoa nho Tuan ck": tiền không phải của Tuấn, mà chưa biết ai nhờ
         # Khách có mặt trong giao dịch, nhưng mô hình cho rằng tiền trả cho người khác.
         others = [n for n in reading.names if n != name and not before("OI", text, n)]
         if name.endswith(" TIEN"):  # "HA TIEN": Hà Tiên, hay tiền của Hà?

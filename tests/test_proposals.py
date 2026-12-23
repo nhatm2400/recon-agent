@@ -83,6 +83,17 @@ def test_the_person_asking_for_help_is_the_payee(tmp_path):
         ("Lê Ngọc Chi", "vy ck ho a chi", "VY", ["VY"], "chữ cuối trong 'HO A CHI'"),
         ("Lê Văn Vy", "gui shop cua Vy, em la Hue", "VY", ["VY", "HUE"], "của 'HUE'"),
         ("Lê Ngọc Chi", "nq chi tt op lung", "NQ", ["NQ"], "'CHI' đứng cạnh"),
+        ("Vũ Thị Trang", "nguoi nha trang chuyen ho", "", [], "'TRANG' có phải"),
+        # Mô hình bỏ sót Hoa: tiền không phải của người chuyển giúp, dù tài khoản là của họ.
+        ("Trần Thị Hoa", "hoa nho An ck hoa sinh nhat", "AN", ["AN"], "ai là người nhờ"),
+        ("Nguyễn Văn An", "hoa nho An ck hoa sinh nhat", "AN", ["AN"], "ai là người nhờ"),
+        (
+            "Nguyễn Văn An",
+            "MBVCB.1.2.hoa nho anh An ck.CT tu 01 NGUYEN VAN AN toi 10 CTY ABC",
+            "AN",
+            ["AN"],
+            "ai là người nhờ",
+        ),
     ],
 )
 def test_a_doubtful_answer_that_is_repeated_never_links(
