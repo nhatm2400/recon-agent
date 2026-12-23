@@ -8,7 +8,7 @@ from dataclasses import replace
 
 import pytest
 from test_proposals import OTHER_ORDER, make_book, read
-from test_recon import BATCH, GATE, ORDER, PAY, PAYOUT, REF, match
+from test_recon import BATCH, D4, GATE, ORDER, PAID, PAY, PAYOUT, REF, match
 
 from recon.ledger import Choice, Ledger, Refused
 from recon.models import DUPLICATE, MISSING_RECORD, OK, WRONG_REF
@@ -26,7 +26,7 @@ def make_ledger(tmp_path, *memos, names=("AN",), **data):
 
 
 def choose(ledger, ref=REF, label=WRONG_REF, bank_id="FT0", note=""):
-    return Choice(ref, label, bank_id, note, ledger.digest(ref))
+    return Choice(ref, label, bank_id, note, ledger.digest(ref, bank_id))
 
 
 def rows(ledger):
@@ -207,6 +207,50 @@ def test_any_change_inside_an_approved_batch_is_found(tmp_path):
     assert open_with(rows[::-1]).verify() == []  # đổi thứ tự dòng thì không sao
     moved = [replace(rows[0], fee=12_000, net=488_000), replace(rows[1], fee=10_000, net=490_000)]
     assert "số liệu gốc đã đổi" in open_with([*moved, rows[2]]).verify()[0]
+
+
+SHORT = "amount_mismatch+wrong_ref"
+
+
+def open_with(tmp_path, *bank):
+    """Sổ của đơn đang chờ tiền, sao kê gồm một dòng lãi và các dòng này."""
+    book = Book(match([ORDER], [], [replace(PAYOUT, memo="LAI"), *bank]), tmp_path / "x")
+    return Ledger(book, tmp_path / "ledger.db")
+
+
+@pytest.mark.parametrize("change", [{"memo": "CTT DHABCDEFGK"}, {"memo": "TIEN AO", "booked": D4}])
+def test_a_linked_line_that_changes_is_found(tmp_path, change):
+    """Dòng được gắn có thể khác số tiền, khác ngày với đơn, nên sổ phải canh cả dòng đó."""
+    short = replace(PAID, amount=480_000, **change)
+    ledger = open_with(tmp_path, short)
+    ledger.decide([choose(ledger, label=SHORT, bank_id="FT1", note="đã hỏi khách")], "Lan")
+    assert ledger.verify() == []
+    for bank in ([], [replace(short, amount=470_000)]):
+        assert "số liệu gốc đã đổi" in open_with(tmp_path, *bank).verify()[0]
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({}, None),
+        ({"note": " "}, "phải ghi lý do"),
+        ({"label": WRONG_REF}, "không hợp với số liệu"),  # số tiền không đúng thì phải nói ra
+        ({"bank_id": "OUT"}, "không hợp với số liệu"),
+        ({"bank_id": "KHAC"}, "không hợp với số liệu"),
+        ({"digest": "cu"}, "đã đổi từ lúc bạn mở"),
+    ],
+)
+def test_a_person_can_link_a_payment_the_rules_do_not_dare_to(tmp_path, change, message):
+    late = replace(PAID, amount=480_000, booked=D4, memo="TIEN AO")
+    ledger = open_with(tmp_path, late, replace(late, line_id="OUT", amount=-480_000))
+    choice = choose(ledger, label=SHORT, bank_id="FT1", note="đã hỏi khách")
+    choice = replace(choice, digest=ledger.digest(REF, change.get("bank_id", "FT1")))
+    if message:
+        with pytest.raises(Refused, match=message):
+            ledger.decide([replace(choice, **change)], "Lan")
+    else:
+        assert ledger.decide([choice], "Lan") == list(ledger.decisions().values())
+    assert len(ledger.decisions()) == (message is None)
 
 
 def test_source_data_changed_after_approval_is_found(tmp_path):

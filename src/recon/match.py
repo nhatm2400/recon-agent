@@ -87,6 +87,14 @@ class Result:
             return []
         return [line for key in keys for line in self.by_money.get(key, ())]
 
+    def similar(self, case: Case) -> list[BankLine]:
+        """Các khoản về đúng những ngày đó và ghi mã gần giống mã đơn, số tiền có thể khác."""
+        found = self.misspelt.get(case.ref, ())
+        return [b for b in found if b.booked in case.order.pay_days and b.amount > 0]
+
+    def possible(self, case: Case) -> list[BankLine]:
+        return list(dict.fromkeys([*self.near(case), *self.similar(case)]))
+
     @cached_property
     def misspelt(self) -> dict[str, list[BankLine]]:
         """Đơn đang chờ tiền, và các dòng ghi mã của nó nhưng chèn dấu hoặc sai một ký tự."""

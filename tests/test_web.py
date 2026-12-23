@@ -1,11 +1,12 @@
 import csv
 from dataclasses import replace
+from datetime import timedelta
 
 import pytest
 from starlette.testclient import TestClient
 from test_ledger import make_ledger
 from test_proposals import OTHER_ORDER
-from test_recon import BATCH, GATE, ORDER, PAID, PAY, PAYOUT, REF, REFUND, match
+from test_recon import BATCH, D4, GATE, ORDER, PAID, PAY, PAYOUT, REF, REFUND, match
 
 from recon.ledger import Ledger
 from recon.models import ACTIONS, FEE_MISMATCH, MISSING_RECORD, WRONG_REF
@@ -166,6 +167,43 @@ def test_summary_and_money_nobody_claims(tmp_path):
     assert (row["ma_dong"], row["noi_dung"]) == ("FT1", "'=1+1")
 
 
+def test_a_person_finds_and_links_a_line_from_the_whole_statement(tmp_path):
+    late = replace(PAID, booked=D4, memo="Minh ck tien ao")
+    more = [
+        replace(late, line_id="FT8", booked=D4 + timedelta(days=9), memo="CK"),
+        replace(late, line_id="FT9", amount=480_000, memo="Vy ck tien ao"),
+        replace(late, line_id="OUT", amount=-500_000),
+        replace(late, line_id="CO", memo=f"{OTHER_ORDER.ref} ck"),  # đã rõ là của đơn khác
+    ]
+    rows = [ORDER, OTHER_ORDER, replace(ORDER, ref="DHXXXXXXXX")]
+    book = Book(match(rows, [], [late, *more]), tmp_path / "names-x.jsonl")
+    client = browser(Ledger(book, tmp_path / "ledger.db"))
+
+    def find(text, ref=REF):
+        return client.get(f"/api/lines/{ref}", params={"q": text}).json()["rows"]
+
+    for text, ids in (
+        ("", ["FT1", "FT8"]),  # đúng số tiền, ngày gần nhất trước
+        ("ao", ["FT1", "FT9"]),
+        ("480.000 đ", ["FT9"]),
+        ("ft9", ["FT9"]),
+        ("Lan", []),
+    ):
+        assert [line["line_id"] for line in find(text)] == ids
+    assert find("", OTHER_ORDER.ref) == []  # đơn này đã có tiền
+    assert client.get("/api/lines/DHKHACXXXX").status_code == 404
+
+    [line] = find("vy")
+    assert (line["label"], line["claimed_by"]) == ("amount_mismatch+wrong_ref", "")
+    choice = {"ref": REF, "note": "đã gọi"} | {k: line[k] for k in ("label", "bank_id", "digest")}
+    assert decide(client, choice).json() == {"saved": 1}
+    shown = client.get(f"/api/cases/{REF}").json()["facts"]["possible_bank"]
+    assert [(b["line_id"], b["linked_to"]) for b in shown] == [("FT9", REF)]
+    assert find("vy", "DHXXXXXXXX")[0]["linked_to"] == REF
+    totals = client.get("/api/summary").json()
+    assert totals["total"] == totals["statement"]
+
+
 def test_batches_and_orders_inside_them(tmp_path):
     """Lô thiếu đúng một giao dịch thì chỉ ra giao dịch đó; đơn thì cho biết lô của nó ra sao."""
     other = replace(GATE, ref="DHXXXXXXXX", amount=100_000)
@@ -194,7 +232,8 @@ def test_orders_with_two_problems_have_their_own_group(tmp_path):
 def test_search_and_export(tmp_path):
     order = replace(ORDER, customer="=HYPERLINK(A1)An")
     client = browser(make_ledger(tmp_path, orders=(order,)))
-    for text, count in (("hyperlink", 1), (REF[:6].lower(), 1), ("500000", 1), ("Vy", 0)):
+    texts = ("hyperlink", 1), (REF[:6].lower(), 1), ("500000", 1), ("500.000 đ", 1), ("Vy", 0)
+    for text, count in texts:
         assert client.get("/api/cases", params={"q": text}).json()["total"] == count
     decide(client, pick(client, note="đã gọi"))
     text = client.get("/api/export.csv").content.decode("utf-8-sig")

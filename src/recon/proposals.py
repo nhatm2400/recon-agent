@@ -24,6 +24,7 @@ from .models import (
     Settlement,
     actions_for,
     bank_name,
+    label_of,
 )
 
 SHOWN = 20  # số giao dịch tối đa đưa ra cho người xem với một lô
@@ -282,7 +283,7 @@ class Book:
             "settlement": [asdict(s) for s in rows[:SHOWN]],
             "bank": [asdict(b) for b in bank],
             "shared": [asdict(b) for b in case.shared],
-            "possible_bank": [asdict(b) for b in self.result.near(case)],
+            "possible_bank": [asdict(b) for b in self.result.possible(case)],
         }
 
     def amount(self, ref: str) -> int:
@@ -301,12 +302,27 @@ class Book:
         short = sum(s.net for s in case.settlement) - sum(b.amount for b in case.bank)
         return [s for s in case.settlement if s.net == short] if case.bank else []
 
+    def waits(self, ref: str) -> bool:
+        """Đơn hoặc lô này chưa có dòng tiền nào, nên có thể gắn thêm một dòng."""
+        case = self.cases[ref]
+        return case.unpaid or (case.is_batch and not case.bank)
+
+    def linking(self, ref: str, line_id: str) -> str:
+        """Kết luận nếu gắn dòng tiền này vào đơn hoặc lô; rỗng nếu không gắn được."""
+        line, due = self.result.by_id.get(line_id), self.amount(ref)
+        # Tiền vào không bù cho tiền ra được.
+        if not self.waits(ref) or line is None or line.amount * due <= 0:
+            return ""
+        wrong = BATCH_MISMATCH if self.cases[ref].is_batch else AMOUNT_MISMATCH
+        return label_of({WRONG_REF} if line.amount == due else {WRONG_REF, wrong})
+
     def options(self, ref: str) -> list[tuple[str, str]]:
         """Những kết luận người duyệt được chọn. `ok` nghĩa là họ cho rằng đây không phải lỗi."""
         case, rule = self.cases[ref], self.rules[ref]
         found = [] if rule.label == UNKNOWN else [(rule.label, rule.bank_id)]
-        if case.unpaid or (case.is_batch and not case.bank):
-            found += [(WRONG_REF, b.line_id) for b in self.result.near(case)]
+        if self.waits(ref):
+            lines = (b.line_id for b in self.result.possible(case))
+            found += [(self.linking(ref, line_id), line_id) for line_id in lines]
             found.append((absent(case, self.result.cutoff), ""))
         elif not found:
             found = [(kind, "") for kind in KINDS if kind != WRONG_REF]
@@ -383,6 +399,9 @@ class Book:
         if unclear := [i for i in lines if whose[i] is None]:
             found = "; ".join(map(self.quote, unclear))
             return UNKNOWN, "", f"Tiền đúng ngày, đúng số nhưng chưa rõ của ai: {found}."
+        if similar := [b.line_id for b in self.result.similar(case) if b.line_id not in whose]:
+            which = "ghi mã gần giống mã đơn, hãy xem khoản nào là của đơn này"
+            return UNKNOWN, "", f"{', '.join(similar)} {which}."
         found = "; ".join(map(self.quote, lines))
         reason = f"Tiền đúng ngày, đúng số đều của người khác: {found}."
         return absent(case, self.result.cutoff), "", reason
@@ -394,7 +413,7 @@ class Book:
             line = self.result.by_id[rule.bank_id]
             if case.is_batch:
                 return f"{line.line_id} về đúng ngày, đúng số tiền của lô nhưng không ghi mã lô."
-            similar = line in self.result.misspelt.get(case.ref, ())
+            similar = line in self.result.similar(case)
             what = "mã gần giống mã đơn" if similar else "đủ họ tên khách"
             return f"{line.line_id} về ngày {line.booked:%d/%m} và ghi {what}."
         if kind == AMOUNT_MISMATCH:

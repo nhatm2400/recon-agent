@@ -76,6 +76,14 @@ const guard = (action) => async (...args) => {
   }
 };
 
+function afterTyping(action) {
+  let typing;
+  return () => {
+    clearTimeout(typing);
+    typing = setTimeout(guard(action), 250);
+  };
+}
+
 function askName() {
   if ($("actor").value.trim()) return true;
   $("actor").focus();
@@ -233,6 +241,10 @@ function leftOut({ facts: { batch, settlement } }) {
         h("p", { className: "soft" }, `${money(s.gross)}, trừ phí ${money(s.fee)} còn ${money(s.net)}, khách trả ngày ${day(s.paid)}`)))));
 }
 
+const owner = (l, ref) =>
+  l.linked_to && l.linked_to !== ref ? `Đã gắn cho đơn ${l.linked_to}`
+    : l.claimed_by && l.claimed_by !== ref ? `Đang được đề xuất cho đơn ${l.claimed_by}` : "";
+
 const lineBox = (l, note = "", picked = false) =>
   h("div", { className: picked ? "line pick" : "line" }, h("p", {}, memo(l)),
     h("p", { className: "soft" }, `${l.line_id} · ${money(l.amount)} ngày ${day(l.booked)}`, note && ` · ${note}`));
@@ -247,17 +259,16 @@ function possible(found) {
   const lines = found.facts.possible_bank;
   if (!lines.length) return null;
   const note = (l) => {
-    if (l.linked_to && l.linked_to !== found.ref) return `Đã gắn cho đơn ${l.linked_to}`;
-    if (l.claimed_by && l.claimed_by !== found.ref) return `Đang được đề xuất cho đơn ${l.claimed_by}`;
-    if (!l.reading) return "";
+    const other = owner(l, found.ref);
+    if (other || !l.reading) return other;
     if (l.reading.suspicious) return "Có câu tìm cách điều khiển máy đọc";
     if (!l.reading.payee) return "Người gửi không ghi tên";
     const others = l.reading.names.filter((n) => n !== l.reading.payee);
     return `Trả cho ${l.reading.payee}` + (others.length ? `, có nhắc ${others.join(", ")}` : "");
   };
   return h("section", {},
-    h("h3", {}, "Tiền về đúng ngày, đúng số nhưng không ghi mã đơn"),
-    h("div", { className: "lines" }, lines.map((l) => lineBox(l, note(l), l.line_id === found.bank_id))));
+    h("h3", {}, "Khoản chưa rõ của ai, có thể là của đơn này"),
+    h("div", { className: "lines" }, lines.map((l) => lineBox(l, note(l), l.line_id === (found.decision || found).bank_id))));
 }
 
 // Mỗi lỗi một câu: tên lỗi và việc cần làm.
@@ -287,6 +298,33 @@ function decided({ ref, decision: d, gone, changed }) {
       h("p", {}, h("button", { type: "button", onclick: guard(() => undo(ref, note.value, gone)) }, "Hủy quyết định này"))));
 }
 
+// Tiền về trễ, trả thiếu hay trả hộ thì chỉ người duyệt mới biết là của đơn nào.
+function finder(found, options) {
+  const lines = h("div", { className: "lines" });
+  const note = (l) => {
+    const gap = l.amount - found.amount;
+    return [gap && `${gap > 0 ? "Thừa" : "Thiếu"} ${money(Math.abs(gap))}`, owner(l, found.ref)].filter(Boolean).join(" · ");
+  };
+  const look = async () => {
+    const q = input.value.trim();
+    const { total, rows } = await api(`lines/${encodeURIComponent(found.ref)}?${new URLSearchParams({ q })}`);
+    if (q !== input.value.trim()) return; // đã gõ tiếp, câu trả lời này cũ rồi
+    const more = total > rows.length ? `Còn ${count(total - rows.length)} khoản nữa, gõ thêm để lọc.`
+      : rows.length ? "" : q ? "Không có khoản nào như vậy." : "Không có khoản nào khác đúng số tiền này.";
+    lines.replaceChildren(
+      ...rows.map((l) => h("label", {},
+        h("input", { type: "radio", name: "option", value: options.push(l) - 1, disabled: !!l.linked_to }), lineBox(l, note(l)))),
+      h("p", { className: "soft" }, more));
+  };
+  const input = h("input", {
+    type: "search", placeholder: "Tên, số tiền hoặc mã giao dịch", ariaLabel: "Tìm khoản khác trong sao kê",
+    oninput: afterTyping(look),
+    onfocus: guard(async () => lines.firstChild || (await look())),
+    onkeydown: (e) => e.key === "Enter" && e.preventDefault(), // không để Enter gửi luôn kết luận
+  });
+  return h("div", {}, h("p", {}, "Hoặc tìm khoản khác trong sao kê"), input, lines);
+}
+
 function verdict(found) {
   const person = found.label === "unknown";
   const own = found.options.findIndex((o) => o.label === found.label && o.bank_id === found.bank_id);
@@ -302,6 +340,7 @@ function verdict(found) {
   },
     h("fieldset", {}, h("legend", {}, person ? "Bạn chọn kết luận" : ""),
       others.map((o, i) => h("label", {}, h("input", { type: "radio", name: "option", value: i }), h("span", {}, say(o).join(". ")))),
+      found.waiting && finder(found, others),
       h("label", { className: "note" }, "Lý do", note),
       h("div", {}, h("button", { className: person ? "main" : "" }, "Duyệt kết luận này"))));
   if (person) return h("section", { className: "verdict person" }, h("p", { className: "say" }, "Chưa đủ căn cứ để đề xuất"), h("p", {}, found.reason), pick);
@@ -313,7 +352,7 @@ function verdict(found) {
     h("details", {}, h("summary", {}, "Chọn kết luận khác"), pick));
 }
 
-async function approve({ ref, digest }, { label, bank_id, note = "" }) {
+async function approve({ ref, digest: seen }, { label, bank_id, note = "", digest = seen }) {
   if (!askName()) return;
   const at = state.rows.findIndex((r) => r.ref === ref);
   await api("decide", { choices: [{ ref, digest, label, bank_id, note }] });
@@ -377,18 +416,18 @@ $("open-summary").onclick = guard(async () => {
   $("summary").showModal();
 });
 
-let typing;
-$("find").oninput = () => {
-  clearTimeout(typing);
-  typing = setTimeout(guard(async () => {
-    state.q = $("find").value.trim();
-    await openFirst();
-  }), 250);
-};
+$("find").oninput = afterTyping(async () => {
+  state.q = $("find").value.trim();
+  await openFirst();
+});
 $("actor").value = localStorage.getItem("actor") || "";
 $("actor").onchange = () => localStorage.setItem("actor", $("actor").value.trim());
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("approve")?.click();
+  if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;
+  e.preventDefault();
+  // Đang ghi lý do cho kết luận khác thì gửi kết luận đó, không phải đề xuất.
+  if (e.target.form) e.target.form.requestSubmit();
+  else $("approve")?.click();
 });
 
 guard(async () => {

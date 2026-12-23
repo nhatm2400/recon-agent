@@ -3,10 +3,10 @@ from dataclasses import replace
 
 import pytest
 from test_ledger import choose, make_ledger
-from test_recon import GATE, ORDER, PAID, PAY, PAYOUT, REF, REFUND, match
+from test_recon import BATCH, D4, GATE, ORDER, PAID, PAY, PAYOUT, REF, REFUND, match
 
 from recon.generate import Generator
-from recon.ledger import Decision
+from recon.ledger import Decision, Ledger
 from recon.proposals import Book
 from recon.summary import Summary, gaps
 
@@ -27,7 +27,8 @@ def test_every_dong_is_explained(seed, tmp_path):
     explained(summary)
     decisions, used = {}, {""}
     for ref in book.cases:  # người duyệt chọn gì cũng không được làm mất tiền khỏi bảng
-        label, bank_id = rng.choice(book.options(ref))
+        by_hand = ((book.linking(ref, i), i) for i in rng.sample(sorted(book.result.by_id), 9))
+        label, bank_id = rng.choice([*book.options(ref), *(c for c in by_hand if c[0])])
         if rng.random() < 0.6 and (not bank_id or bank_id not in used):
             used.add(bank_id)
             decisions[ref] = Decision(ref, label, bank_id)
@@ -65,6 +66,16 @@ def test_a_short_batch_and_strange_rows_still_add_up(tmp_path):
     short, odd = replace(PAYOUT, amount=PAYOUT.amount - 5_500), replace(PAY, net=PAY.net - 7)
     for rows in ([PAY], [odd]):  # cổng ghi số thực nhận không bằng số thu trừ phí
         explained(Summary(book_of(tmp_path, GATE, rows, [short])))
+
+
+def test_a_late_and_short_payout_linked_by_hand(tmp_path):
+    """Lô về trễ, thiếu tiền mà không ghi mã lô thì chỉ người duyệt mới gắn được."""
+    line = replace(PAYOUT, booked=D4, amount=PAYOUT.amount - 5_500, memo="CONG CHUYEN TIEN")
+    ledger = Ledger(book_of(tmp_path, GATE, [PAY], [line]), tmp_path / "ledger.db")
+    label = ledger.book.linking(BATCH, line.line_id)
+    ledger.decide([choose(ledger, BATCH, label, line.line_id, "đã hỏi cổng")], "Lan")
+    found = explained(Summary(ledger.book), ledger.decisions())
+    assert (found["batch_mismatch"], found["wrong_ref"]) == ((1, -5_500), (1, 0))
 
 
 def test_money_moves_to_the_order_only_after_approval(tmp_path):

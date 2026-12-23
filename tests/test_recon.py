@@ -293,6 +293,14 @@ def test_a_near_miss_reference_beats_a_matching_name():
     assert by_rules(match([ORDER], [], lines))[0].bank_id == "FT1"
 
 
+def test_two_payments_with_the_same_wrong_code_are_not_missing_money():
+    """Khách trả làm hai lần, lần nào cũng ghi sai mã: tiền có về, chỉ là luật không tự gắn được."""
+    half = replace(PAID, amount=250_000, memo="CTT DHABCDEFGK")
+    assert labels([ORDER], [], [half, replace(half, line_id="FT2")])[REF] == UNKNOWN
+    late = [replace(half, line_id=f"FT{i}", booked=D4) for i in range(2)]  # quá hạn chuyển khoản
+    assert labels([ORDER], [], late)[REF] == MISSING_RECORD
+
+
 def test_two_orders_never_share_a_payment():
     twin = replace(ORDER, ref="DHABCDEFGJ")
     result = match([ORDER, twin], [], [replace(PAID, memo="CTT DHABCDEFGK")])
