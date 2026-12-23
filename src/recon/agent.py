@@ -21,7 +21,8 @@ names là mọi tên người có trong dòng:
 đảo họ ra sau: "LE Q. DAT TRA TIEN AO" là "LE Q. DAT", "yen pham da ck" là "yen pham", \
 "PT THAO gui shop" là "PT THAO".
 - Bỏ danh xưng như anh, chị, em, cô, chú và chữ viết tắt của chúng: "c yen gui" là "yen". \
-Nhưng chữ đó đứng sau họ hoặc tên đệm thì là tên người: "TRAN V. BAC" là "TRAN V. BAC".
+Nhưng chữ đó đứng sau họ, tên đệm hay chữ viết tắt thì là tên người: "TRAN V. BAC" là \
+"TRAN V. BAC", "nq chi" là "nq chi".
 - Bỏ dấu thì nhiều chữ thường trông giống tên người: "dat coc" là đặt cọc, "yen xe" là yên xe, \
 "thao tac" là thao tác, "c yen tien ao" là tiền áo của Yến. Đừng nhầm chúng, tên hàng hóa hay \
 địa danh với tên người.
@@ -73,22 +74,32 @@ async def call(client: Client, name: str, args: dict) -> tuple[bool, str]:
 
 
 async def read_names(book: Book, llm: LLM, report: Callable[[str], None] = print) -> Usage:
-    usage, start = Usage(), time.monotonic()
+    usage, error = Usage(), None
     async with Client(build_server(book)) as client:
-        tools = [declaration(t) for t in (await client.list_tools()).tools]
-        submit = [t for t in tools if t["name"] == "submit_names"]
-        while book.unread():
-            _, text = await call(client, "unread_lines", {})
-            batch = [line["line_id"] for line in json.loads(text)["lines"]]
-            await read_batch(client, llm, submit, text, usage)
-            for line_id in batch:
-                if line_id not in book.readings:  # đọc mãi không hợp lệ thì để người xem
-                    book.save(Reading(line_id=line_id, names=[], payee="", suspicious=False))
-                    usage.unreadable += 1
-            usage.lines += len(batch)
-            usage.seconds = time.monotonic() - start
-            report(f"Đã đọc {usage.lines} dòng, còn {len(book.unread())}")
+        try:
+            await read_all(client, book, llm, usage, report)
+        except Exception as e:  # để lọt ra khỏi khối này thì lỗi bị bọc thành ExceptionGroup
+            error = e
+    if error:
+        raise error
     return usage
+
+
+async def read_all(client: Client, book: Book, llm: LLM, usage: Usage, report: Callable) -> None:
+    start = time.monotonic()
+    tools = [declaration(t) for t in (await client.list_tools()).tools]
+    submit = [t for t in tools if t["name"] == "submit_names"]
+    while book.unread():
+        _, text = await call(client, "unread_lines", {})
+        batch = [line["line_id"] for line in json.loads(text)["lines"]]
+        await read_batch(client, llm, submit, text, usage)
+        for line_id in batch:
+            if line_id not in book.readings:  # đọc mãi không hợp lệ thì để người xem
+                book.save(Reading(line_id=line_id, names=[], payee="", suspicious=False))
+                usage.unreadable += 1
+        usage.lines += len(batch)
+        usage.seconds = time.monotonic() - start
+        report(f"Đã đọc {usage.lines} dòng, còn {len(book.unread())}")
 
 
 async def read_batch(client: Client, llm: LLM, tools: list[dict], text: str, usage: Usage) -> None:

@@ -1,5 +1,7 @@
+import shutil
 from dataclasses import replace
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -278,6 +280,28 @@ def test_generated_data_and_answers_agree_with_the_code(seed, tmp_path):
     assert not any(book.submit(perfect(i, memos[i])) for i in list(book.unread()))
     s = score(result, [Prediction(p.ref, p.label, p.bank_id) for p in book.proposals()], g.truth)
     assert (s["wrong"], s["needless"]) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    ("sets", "right", "total"),
+    [
+        (("501", "502", "503", "504", "505"), 389, 402),
+        (("memos_3",), 107, 108),  # lúc đo là 106, luật về "cho me Xuan" thêm vào sau đó
+    ],
+)
+def test_the_final_measurement_can_be_scored_again(sets, right, total, tmp_path):
+    """Kết quả đọc thật của lần đo chốt thứ hai, chấm lại mà không cần khóa API."""
+    found = []
+    for name in sets:
+        memos = Path("eval") / f"{name}.csv"
+        g = from_memos(memos) if memos.exists() else Generator(5000, int(name)).run()
+        read = shutil.copy(f"eval/readings/gemini-3.1-flash-lite/{name}.jsonl", tmp_path)
+        book = Book(reconcile(g.orders, g.settlement, g.bank), Path(read))
+        guesses = [Prediction(p.ref, p.label, p.bank_id) for p in book.proposals()]
+        s = score(book.result, guesses, g.truth)
+        assert (book.unread(), s["wrong_links"]) == ({}, [])
+        found.append(s["groups"]["hard"])
+    assert tuple(map(sum, zip(*found, strict=True))) == (right, total)
 
 
 def test_hand_written_memos_become_a_data_set(tmp_path):
