@@ -12,7 +12,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from .ledger import Ledger
 from .match import reconcile
 from .models import KINDS, UNKNOWN, BankLine, Carried, Order, Settlement, read_csv
-from .proposals import Book, Reading, steers
+from .names import steers
+from .proposals import Book, Reading
 from .summary import Summary
 
 BATCH = 20

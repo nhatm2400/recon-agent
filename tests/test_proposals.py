@@ -7,7 +7,8 @@ from test_recon import ORDER, PAID, REF, match
 
 from recon.baseline import by_names
 from recon.models import MISSING_RECORD, UNKNOWN, WRONG_REF
-from recon.proposals import Book, Reading, cut_short, is_clear, same_person, steers
+from recon.names import cut_short, is_clear, same_person, steers
+from recon.proposals import Book, Reading
 
 OTHER_ORDER = replace(ORDER, ref="DHZZZZZZZZ", customer="Trần Thị An")
 

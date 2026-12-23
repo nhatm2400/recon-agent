@@ -346,7 +346,8 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 | `src/recon/importer.py` | Đọc file xuất từ hệ thống khác theo `nhap.toml` |
 | `src/recon/match.py` | Khớp bằng luật |
 | `src/recon/baseline.py` | Phân loại case bằng luật; luật so tên để làm đối thủ của agent |
-| `src/recon/proposals.py` | Kiểm tên mô hình chép ra, so tên và ra đề xuất |
+| `src/recon/names.py` | Luật đọc và so tên người trong nội dung chuyển khoản |
+| `src/recon/proposals.py` | Hỏi lại tên mô hình chép ra, kết luận và ra đề xuất |
 | `src/recon/ledger.py` | Sổ duyệt, nhật ký, các khoản chuyển sang kỳ sau |
 | `src/recon/summary.py` | Tổng kết kỳ, tiền vào chưa đơn nào nhận |
 | `src/recon/web.py`, `src/recon/page/` | Giao diện duyệt |
