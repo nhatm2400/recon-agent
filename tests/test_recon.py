@@ -391,7 +391,7 @@ def test_generated_data_and_answers_agree_with_the_code(seed, tmp_path):
     assert (s["wrong"], s["needless"]) == (0, 0)
 
 
-SECOND, THIRD = ("501", "502", "503", "504", "505"), ("701", "702", "703", "704", "705")
+SECOND, THIRD, FOURTH = ([str(n + i) for i in range(1, 6)] for n in (500, 700, 800))
 
 
 @pytest.mark.parametrize(
@@ -401,10 +401,14 @@ SECOND, THIRD = ("501", "502", "503", "504", "505"), ("701", "702", "703", "704"
         ("gemini-3.1-flash-lite", ("memos_3",), 107, 108),  # lúc đo là 106, gắn nhầm 1
         ("gemini-3.1-flash-lite", THIRD, 387, 390),
         ("gemini-3.1-flash-lite", ("memos_4",), 113, 115),  # lúc đo là 109, gắn nhầm 1
+        ("gemini-3.1-flash-lite", FOURTH, 344, 346),
+        ("gemini-3.1-flash-lite", ("memos_5",), 113, 114),  # lúc đo là 111
         ("gemini-3.5-flash-lite", SECOND, 387, 402),
         ("gemini-3.5-flash-lite", ("memos_3",), 107, 108),
         ("gemini-3.5-flash-lite", THIRD, 385, 390),  # lúc đo là 376
         ("gemini-3.5-flash-lite", ("memos_4",), 114, 115),  # lúc đo là 107, gắn nhầm 3
+        ("gemini-3.5-flash-lite", FOURTH, 341, 346),
+        ("gemini-3.5-flash-lite", ("memos_5",), 111, 114),  # lúc đo là 109
     ],
 )
 def test_the_final_measurement_can_be_scored_again(model, sets, right, total, tmp_path):
