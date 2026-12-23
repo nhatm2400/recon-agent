@@ -7,8 +7,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from .baseline import SURNAMES, Prediction, absent, by_rules, split_memo
-from .match import Case, Result, wrong_fees
+from .baseline import SURNAMES, Prediction, absent, by_rules
+from .match import Case, Result, split_memo, wrong_fees
 from .models import (
     AMOUNT_MISMATCH,
     BATCH_MISMATCH,
@@ -24,7 +24,6 @@ from .models import (
     Settlement,
     actions_for,
     bank_name,
-    contract_fee,
 )
 
 SHOWN = 20  # số giao dịch tối đa đưa ra cho người xem với một lô
@@ -300,7 +299,7 @@ class Book:
         """Những kết luận người duyệt được chọn. `ok` nghĩa là họ cho rằng đây không phải lỗi."""
         case, rule = self.cases[ref], self.rules[ref]
         found = [] if rule.label == UNKNOWN else [(rule.label, rule.bank_id)]
-        if case.unpaid:
+        if case.unpaid or (case.is_batch and not case.bank):
             found += [(WRONG_REF, b.line_id) for b in self.result.near(case)]
             found.append((absent(case, self.result.cutoff), ""))
         elif not found:
@@ -387,6 +386,8 @@ class Book:
         order, paid, back = case.order, sum(case.paid), sum(case.refunded)
         if kind == WRONG_REF:
             line = self.result.by_id[rule.bank_id]
+            if case.is_batch:
+                return f"{line.line_id} về đúng ngày, đúng số tiền của lô nhưng không ghi mã lô."
             similar = line in self.result.misspelt.get(case.ref, ())
             what = "mã gần giống mã đơn" if similar else "đủ họ tên khách"
             return f"{line.line_id} về ngày {line.booked:%d/%m} và ghi {what}."
@@ -397,8 +398,7 @@ class Book:
             return f"Khách trả {money(paid)}, đơn hàng là {money(order.amount)}, {gap}."
         if kind == FEE_MISMATCH:
             wrong = wrong_fees(case)[0]
-            agreed = contract_fee(wrong.gross, wrong.channel)
-            return f"Cổng thu phí {money(wrong.fee)}, theo hợp đồng là {money(agreed)}."
+            return f"Cổng thu phí {money(wrong.fee)}, theo hợp đồng là {money(wrong.agreed)}."
         if kind == DUPLICATE:
             extra = money(paid - back - order.amount)
             return f"Khách trả {len(case.paid)} lần cho cùng một đơn, đang thừa {extra}."

@@ -5,7 +5,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 
-from .match import Case, Result, makes_sense, wrong_fees
+from .match import Case, Result, makes_sense, split_memo, wrong_fees
 from .models import (
     AMOUNT_MISMATCH,
     BATCH_MISMATCH,
@@ -33,14 +33,6 @@ class Prediction:
     bank_id: str = ""  # với wrong_ref: dòng sao kê được cho là của đơn này
 
 
-def split_memo(memo: str) -> tuple[str, str]:
-    """Tách phần người gửi tự viết và tên chủ tài khoản do ngân hàng tự thêm (rỗng nếu không có)."""
-    memo = re.sub(r" - Ma GD ACSP/ \d+$", "", memo)
-    if found := re.match(r"(?:MBVCB\.\d+\.\d+\.)?(.*)\.CT tu \d+ (.+?) toi ", memo):
-        return found[1], found[2]
-    return memo, ""
-
-
 def signed_by(customer: str, memo: str) -> bool:
     """Người gửi ghi đủ họ tên khách và không có dấu hiệu trả hộ."""
     name, text = bank_name(customer), bank_name(split_memo(memo)[0])
@@ -48,8 +40,9 @@ def signed_by(customer: str, memo: str) -> bool:
 
 
 def absent(case: Case, cutoff: date) -> str:
-    """Kết luận khi không khoản nào là của khách: thiếu tiền, hay còn hạn chuyển sau ngày chốt."""
-    return TIMING if case.order.pay_days[-1] > cutoff else MISSING_RECORD
+    """Kết luận khi không khoản nào là của case này: thiếu tiền, hay sau ngày chốt mới đến hạn."""
+    last = case.settlement[0].payout if case.is_batch else case.order.pay_days[-1]
+    return TIMING if last > cutoff else MISSING_RECORD
 
 
 def money_kinds(case: Case) -> set[str]:
@@ -91,8 +84,11 @@ def classify(case: Case, result: Result) -> Prediction:
         return find_payment(case, result)
     if case.is_batch and case.bank:
         return Prediction(case.ref, BATCH_MISMATCH)
-    if case.is_batch and case.settlement[0].payout > result.cutoff:
-        return Prediction(case.ref, TIMING)
+    if case.is_batch:  # nội dung không ghi mã lô thì chỉ nhận khoản đúng ngày, đúng từng đồng
+        lines = result.near(case)
+        if len(lines) == 1:
+            return Prediction(case.ref, WRONG_REF, lines[0].line_id)
+        return Prediction(case.ref, UNKNOWN if lines else absent(case, result.cutoff))
     if case.order is None or not case.paid:
         return Prediction(case.ref, MISSING_RECORD)
     return Prediction(case.ref, label_of(money_kinds(case)) or UNKNOWN)

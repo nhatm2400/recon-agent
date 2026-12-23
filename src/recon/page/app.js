@@ -22,10 +22,11 @@ const NAMES = {
   done: "Đã duyệt",
 };
 const CHANNELS = { gate_a: "cổng A", gate_b: "cổng B", transfer: "chuyển khoản" };
+const via = (channel) => CHANNELS[channel] || channel;
 const nameOf = (label) => label.split("+").map((kind) => NAMES[kind]).join(", ").toLowerCase();
 const titleOf = (r) =>
   r.gone ? "Không còn trong danh sách lệch"
-    : r.batch ? `Lô tiền ${CHANNELS[r.batch.channel]} ngày ${day(r.batch.payout)}` : r.customer || "Không có đơn hàng";
+    : r.batch ? `Lô tiền ${via(r.batch.channel)} ngày ${day(r.batch.payout)}` : r.customer || "Không có đơn hàng";
 // Các dòng của bảng tổng kết không phải là một loại lệch.
 const SUMS = {
   orders: "Đơn ghi đã thanh toán",
@@ -183,7 +184,7 @@ function chain(found) {
     return draw([link],
       node("File quyết toán", [
         h("p", { className: "sum" }, money(batch.net)),
-        h("p", {}, `${count(batch.count)} giao dịch qua ${CHANNELS[batch.channel]}`),
+        h("p", {}, `${count(batch.count)} giao dịch qua ${via(batch.channel)}`),
         h("p", {}, `Hẹn chuyển ngày ${day(batch.payout)}`),
       ]),
       node("Ngân hàng", lines, late ? "Chưa đến ngày tiền về" : "Không có dòng nào mang mã lô này", late));
@@ -192,7 +193,7 @@ function chain(found) {
   const expected = order && (refunded ? 0 : order.amount);
   const first = node("Đơn hàng", order ? [
     h("p", { className: "sum" }, money(order.amount)),
-    h("p", {}, `Đặt ngày ${day(order.created)}, trả ${order.channel === "transfer" ? "bằng" : "qua"} ${CHANNELS[order.channel]}`),
+    h("p", {}, `Đặt ngày ${day(order.created)}, trả ${order.channel === "transfer" ? "bằng" : "qua"} ${via(order.channel)}`),
     h("p", {}, refunded ? "Ghi là đã hoàn tiền" : "Ghi là đã thanh toán"),
   ] : [], "Không có đơn nào mang mã này");
   if (order?.channel === "transfer") {

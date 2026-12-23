@@ -1,0 +1,17 @@
+DANH SÁCH ĐƠN HÀNG
+Từ ngày 02/11/2026 đến ngày 08/11/2026
+
+STT,Mã đơn hàng,Ngày đặt,Khách hàng,Mặt hàng,Tổng tiền,Thanh toán qua,Trạng thái
+1,DH-2041,02/11/2026 09:14,Nguyễn Thị Mai,Áo khoác gió,"450,000",Chuyển khoản,Đã thanh toán
+,DH-2041,,,Khăn len,,,
+2,DH-2042,02/11/2026 10:05,Trần Quốc Bảo,Giày thể thao,"1,250,000",Chuyển khoản,Đã thanh toán
+3,DH-2043,03/11/2026 08:32,Lê Thu Hà,Áo len,"320,000",Chuyển khoản,Đã thanh toán
+4,DH-2044,03/11/2026 15:47,Phạm Văn Nam,Balo,"540,000",Chuyển khoản,Đã thanh toán
+5,DH-2045,03/11/2026 20:11,Vũ Ngọc Anh,Đèn bàn,"600,000",Ví A,Đã thanh toán
+6,DH-2046,03/11/2026 21:40,Đỗ Minh Khôi,Bàn phím,"890,000",Ví A,Đã thanh toán
+7,DH-2047,04/11/2026 11:20,Bùi Thị Hoa,Bình giữ nhiệt,"275,000",Ví A,Đã hoàn tiền
+8,DH-2048,04/11/2026 13:02,Hoàng Văn Sơn,Dép,"150,000",Thu hộ,Đã thanh toán
+9,DH-2049,05/11/2026 09:55,Ngô Thanh Trúc,Mũ len,"120,000",Chuyển khoản,Chờ thanh toán
+10,DH-2050,05/11/2026 16:18,Lý Gia Huy,Tai nghe,"700,000",Chuyển khoản,Đã thanh toán
+11,DH-2051,05/11/2026 19:26,Đặng Thu Trang,Máy xay,"1,500,000",Ví A,Đã thanh toán
+,Tổng cộng,,,,"6,795,000",,

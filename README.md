@@ -2,7 +2,7 @@
 
 Đối soát ba nguồn: đơn hàng, file quyết toán của cổng thanh toán và sao kê ngân hàng. Luật cố định khớp phần rõ ràng. Phần còn lại cần đọc hiểu nội dung chuyển khoản thì giao cho agent. Agent chỉ đề xuất; con người duyệt thì hệ thống mới ghi sổ.
 
-**Trạng thái:** agent đúng 389/402 case khó trên 25.000 đơn chưa từng dùng để sửa, không gắn nhầm khoản nào; so tên bằng luật chỉ đúng 268/402 và gắn nhầm 47 khoản (chi tiết ở phần [Kết quả](#kết-quả)). Phần duyệt, ghi sổ và giao diện chạy trên máy đã có; `python -m recon demo` mở thử ngay, không cần khóa API. Bản chạy thử công khai mới có code, chưa đưa lên mạng.
+**Trạng thái:** agent đúng 389/402 case khó trên 25.000 đơn chưa từng dùng để sửa, không gắn nhầm khoản nào; so tên bằng luật chỉ đúng 268/402 và gắn nhầm 47 khoản (chi tiết ở phần [Kết quả](#kết-quả)). Phần duyệt, ghi sổ và giao diện chạy trên máy đã có; `python -m recon demo` mở thử ngay, không cần khóa API. Đọc được file xuất từ phần mềm bán hàng, cổng thanh toán và ngân hàng, mới thử với file mẫu. Bản chạy thử công khai mới có code, chưa đưa lên mạng.
 
 | Bước | Nội dung | Trạng thái |
 |---|---|---|
@@ -13,7 +13,8 @@
 | 5 | Hai cổng thanh toán, chuyển khoản thẳng, tiền về theo lô, đơn có nhiều lỗi | Xong |
 | 6 | Tổng kết kỳ, duyệt chung cả nhóm | Xong |
 | 7 | Khoản chưa về được chờ tiếp ở kỳ sau | Xong |
-| 8 | Bản chạy thử công khai | Code xong, chưa đưa lên mạng |
+| 8 | Đọc file xuất từ phần mềm bán hàng, cổng thanh toán và ngân hàng | Xong, chưa thử với file thật |
+| 9 | Bản chạy thử công khai | Code xong, chưa đưa lên mạng |
 
 ## Chạy thử
 
@@ -46,6 +47,35 @@ python -m recon web               # duyệt các đề xuất vừa có
 ```
 
 Muốn đổi mô hình thì đặt `GEMINI_MODEL`. Mỗi mô hình có file kết quả riêng nên so được nhiều mô hình trên cùng dữ liệu.
+
+### Dùng với file của bạn
+
+Mỗi phần mềm, cổng và ngân hàng đặt tên cột một kiểu. File `nhap.toml` cho biết cột nào là gì, viết một lần rồi dùng lại cho mọi kỳ. Thư mục `vi-du/` có sẵn một bộ mẫu:
+
+```powershell
+python -m recon import vi-du/nhap.toml --data data-vi-du
+python -m recon web --data data-vi-du
+```
+
+```toml
+[bank]
+file = "sao-ke.csv"
+line_id = "Số tham chiếu"
+booked = "Ngày giao dịch"
+amount_out = "Ghi nợ"
+amount_in = "Ghi có"
+balance = "Số dư"
+memo = "Nội dung"
+```
+
+- Nhận file CSV UTF-8, ngăn cách bằng dấu phẩy, chấm phẩy hoặc tab. File Excel thì chọn Save As, kiểu CSV UTF-8. Phía trên dòng tiêu đề có tên ngân hàng, số tài khoản cũng được.
+- Đọc được `05/11/2026 09:14`, `2026-11-05`, `1.250.000 đ`, `1,250,000.00`, `(50,000)`. Ngày luôn đứng trước tháng.
+- Mã đơn dạng nào cũng được, như `DH-2041`, `SP/26/0001` hay `#1001`. Khách ghi `dh2041` hay `DH 2041` vẫn nhận ra, trừ mã ngắn hơn 5 ký tự thì phải viết liền.
+- Chữ trong file như "Đã thanh toán", "Thu hộ" được khai một lần trong `values`. Gặp chữ chưa khai thì dừng và chỉ ra file nào, dòng nào, chứ không đoán.
+- Đơn nhiều món ghi thành nhiều dòng thì chỉ tính một lần. Dòng tổng cộng, đơn thu hộ và đơn chưa thanh toán được bỏ qua, có in ra số dòng để kiểm lại.
+- Có cột số dư thì từng dòng được cộng thử. Nhờ vậy file thiếu dòng, hay ghép nhầm cột tiền vào với cột tiền ra, sẽ bị phát hiện ngay.
+
+Đọc file và duyệt đều chạy trên máy của bạn. Riêng lệnh `agent` gửi nội dung chuyển khoản tới Google, trong đó có tên người. Theo [điều khoản của Gemini API](https://ai.google.dev/gemini-api/terms), nội dung gửi bằng khóa miễn phí được dùng để cải thiện sản phẩm của Google, và người dùng không được gửi thông tin cá nhân. Vì vậy với dữ liệu thật thì phải dùng khóa của dự án có bật thanh toán, hoặc bỏ qua lệnh này: các dòng chưa rõ sẽ nằm ở nhóm "Cần quyết định" để người duyệt tự đọc.
 
 ### Mở cho mọi người
 
@@ -184,7 +214,7 @@ Lần đo chốt thứ hai chạy đúng một lần, tại commit `dbb2365`, v�
 | 108 nội dung viết tay (`eval/memos_3.csv`) | **Agent** | **106/108 (98,1%)** | **1** |
 | | Luật và so tên, không dùng mô hình | 56/108 (51,9%) | 40 |
 
-- Cả 25.000 đơn chỉ cần 36 lần gọi mô hình. Tính mọi loại lệch thì đúng 1.235/1.248.
+- Cả 25.000 đơn chỉ cần 36 lần gọi mô hình, đọc 57.000 token và viết 13.000 token, khoảng 0,03 USD theo [giá trả tiền của Google](https://ai.google.dev/gemini-api/docs/pricing). Tính mọi loại lệch thì đúng 1.235/1.248.
 - 13 case trượt ở bộ sinh gồm 12 lần chuyển người không cần thiết và 1 lần báo thiếu tiền khi chưa đủ căn cứ. Phần lớn là chữ không dấu đọc được hai kiểu, như `mai ck tien` (Mai hay ngày mai?), `nguoi nha trang chuyen ho` (người nhà Trang hay Nha Trang?).
 - Khoản gắn nhầm ở bộ viết tay là `Huy tra tien may giat cho me Xuan`: mô hình coi là tiền của Huy. Sau lần đo đã thêm luật cho các câu kiểu này; phần đó chưa được đo lại bằng mô hình thật.
 - Không gắn nhầm trong 402 case chưa có nghĩa là không bao giờ nhầm: với cỡ mẫu này, tỉ lệ thật vẫn có thể tới khoảng 0,7% (mức tin cậy 95%).
@@ -214,11 +244,11 @@ Dòng thứ hai cho biết phần code phía sau mô hình không tự gây lỗ
 
 | Số đơn | Thời gian | Bộ nhớ | Case lệch | Lô 20 dòng cần mô hình đọc |
 |---|---|---|---|---|
-| 50.000 | khoảng 1 giây | 121 MB | 2.493 | 27 |
-| 500.000 | 10 đến 14 giây | 582 MB | 24.666 | 230 |
-| 1.000.000 | 21 đến 28 giây | 1,1 GB | 49.258 | 430 |
+| 50.000 | khoảng 1 giây | 125 MB | 2.400 | 26 |
+| 500.000 | 11 đến 14 giây | 626 MB | 24.658 | 236 |
+| 1.000.000 | 24 đến 28 giây | 1,2 GB | 49.197 | 435 |
 
-Phần chậm nhất là gọi mô hình, nên những nội dung giống hệt nhau chỉ được hỏi một lần.
+Phần chậm nhất là gọi mô hình, nên những nội dung giống hệt nhau chỉ được hỏi một lần. Lệnh `import` đọc file xuất của 500.000 đơn mất khoảng 23 giây.
 
 ### Đường đi tới kết quả này
 
@@ -248,14 +278,17 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 ## Giới hạn
 
 - Dữ liệu là giả và do cùng người viết luật sinh ra. Kết quả không cho biết độ chính xác trên dữ liệu thật.
-- Phần người gửi tự viết trong nội dung chuyển khoản được gửi tới Gemini, trong đó có tên người. Dữ liệu ở đây là giả; với dữ liệu thật phải che hoặc dùng mô hình nội bộ.
+- Phần đọc file xuất mới được thử với file mẫu tự tạo, chưa thử với file thật của ngân hàng hay cổng nào.
+- Phần người gửi tự viết trong nội dung chuyển khoản được gửi tới Gemini, trong đó có tên người. Dữ liệu ở đây là giả, còn dữ liệu thật thì xem phần [Dùng với file của bạn](#dùng-với-file-của-bạn).
 - Câu nước đôi vẫn có thể bị gắn nhầm: `ban thao hop dong, thanh toan dot 1` từng được đọc thành khách tên Thảo. Vì vậy đề xuất dựa vào mô hình luôn phải có người duyệt từng đơn.
 - Mới tách được tên chủ tài khoản trong nội dung kiểu Vietcombank (`MBVCB...CT tu`). Ngân hàng khác ghi kiểu khác thì mô hình đọc nguyên cả dòng.
-- Cổng chuyển tiền vào ngày làm việc kế tiếp là giả định của bộ dữ liệu, mỗi hợp đồng thật có thể khác.
+- Khách chuyển khoản trễ quá hai ngày sau khi đặt thì luôn phải có người xem, dù ghi đúng mã đơn.
+- Cổng chuyển tiền vào ngày làm việc kế tiếp là giả định của bộ sinh dữ liệu. File thật thì theo ngày ghi trong file quyết toán.
 - Ngày chốt của một kỳ là ngày của dòng cuối trong sao kê, nên file sao kê phải có đến hết kỳ.
 - Đơn đã khớp ở kỳ trước mà kỳ này mới hoàn tiền thì bị báo là thiếu đơn, vì mỗi kỳ chỉ biết đơn của mình và những khoản được chuyển sang.
 - Ngày lễ dùng để sinh dữ liệu là danh sách ghi sẵn trong `models.py`, mới có đến Tết dương lịch 2027.
-- Mỗi lô tiền phải về bằng một dòng sao kê và ghi đúng mã lô. Cổng chuyển một lô làm nhiều lần thì bị báo lệch.
+- Mỗi lô tiền phải về bằng một dòng sao kê. Dòng đó không ghi mã lô thì được tìm theo đúng ngày, đúng số tiền rồi chờ người duyệt. Cổng chuyển một lô làm nhiều lần thì bị báo lệch.
+- Phí theo hợp đồng chỉ tính được kiểu phần trăm cộng một khoản cố định cho mỗi giao dịch, không có phí hoàn tiền hay phí theo bậc.
 - Dữ liệu thử có tối đa hai lỗi trên một đơn.
 - Giao diện chưa có đăng nhập nên chỉ dùng cho một người trên một máy. Bản công khai tách sổ theo trình duyệt chứ không biết ai là ai, nên chỉ để xem thử.
 - Người có toàn quyền trên file `ledger.db` vẫn viết lại được cả chuỗi nhật ký. Muốn phát hiện thì phải lưu mã chốt mà `verify` in ra ở một nơi khác.
@@ -265,9 +298,10 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 
 | Tệp | Việc |
 |---|---|
-| `src/recon/models.py` | Kiểu dữ liệu, hằng số hợp đồng, đọc và kiểm CSV |
+| `src/recon/models.py` | Kiểu dữ liệu, ngày lễ, đọc và kiểm CSV |
 | `src/recon/memos.py` | Các cách viết nội dung chuyển khoản |
 | `src/recon/generate.py` | Sinh dữ liệu giả và đáp án |
+| `src/recon/importer.py` | Đọc file xuất từ hệ thống khác theo `nhap.toml` |
 | `src/recon/match.py` | Khớp bằng luật |
 | `src/recon/baseline.py` | Phân loại case bằng luật; luật so tên để làm đối thủ của agent |
 | `src/recon/proposals.py` | Kiểm tên mô hình chép ra, so tên và ra đề xuất |
@@ -280,3 +314,4 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 | `src/recon/gemini.py` | Gọi Gemini qua REST |
 | `src/recon/score.py` | Chấm điểm |
 | `eval/` | Nội dung chuyển khoản viết tay, kết quả đọc thật của lần đo chốt |
+| `vi-du/` | Bộ file mẫu cho lệnh `import` |

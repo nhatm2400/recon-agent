@@ -12,6 +12,7 @@ from .agent import read_names
 from .baseline import Prediction, by_names, by_rules
 from .gemini import Gemini, LLMError
 from .generate import Generator, from_memos, periods
+from .importer import Importer
 from .ledger import Ledger
 from .models import UNKNOWN, Truth, read_csv
 from .proposals import Book, money
@@ -23,7 +24,27 @@ from .web import build_app
 READINGS = Path(__file__).parents[2] / "eval" / "readings"
 
 
+def import_files(config: Path, data: Path) -> None:
+    if (data / "truth.csv").exists():
+        raise ValueError(f"{data} đang có dữ liệu giả, hãy chọn thư mục khác bằng --data")
+    found = Importer(config)
+    found.save(data)
+    counts = f"{len(found.orders)} đơn, {len(found.settlement)} giao dịch qua cổng"
+    print(f"Đã đọc {counts}, {len(found.bank)} dòng sao kê vào {data}")
+    for (file, why), rows in found.skipped.items():
+        where = ", ".join(map(str, rows[:5])) + (", ..." if len(rows) > 5 else "")
+        print(f"{file}: bỏ {len(rows)} dòng {why} (dòng {where})")
+    book = load_book(data, "")
+    print(f"Khớp {len(book.result.matched)} đơn và lô tiền, còn {len(book.cases)} mục cần xem.")
+    print(f"Mở giao diện duyệt: python -m recon web --data {data}")
+    if unread := len(book.unread()):
+        print(f"Luật không hiểu {unread} nội dung chuyển khoản. Lệnh agent đọc giúp, nhưng sẽ gửi")
+        print("chúng tới Google: với dữ liệu thật thì đừng dùng khóa miễn phí, xem README.")
+
+
 def run(data: Path, errors: bool = False) -> None:
+    if (data / "orders.csv").exists() and not (data / "truth.csv").exists():
+        raise ValueError(f"{data} không có đáp án để chấm, hãy dùng lệnh web để xem kết quả")
     truth = read_csv(data / "truth.csv", Truth)
     result = load_book(data, "").result
     print(f"## Chỉ luật\n\n{report(score(result, by_rules(result), truth))}\n")
@@ -124,6 +145,8 @@ def main() -> None:
     gen.add_argument("--seed", type=int, default=7)
     gen.add_argument("--memos", type=Path, help="lấy nội dung chuyển khoản từ file viết tay")
     gen.add_argument("--periods", type=int, help="số tháng liền nhau, mỗi tháng một thư mục con")
+    own = sub.add_parser("import", help="đọc file xuất từ phần mềm bán hàng, cổng và ngân hàng")
+    own.add_argument("config", type=Path, help="file ghép cột, xem mẫu ở vi-du/nhap.toml")
     score_ = sub.add_parser("run", help="khớp, phân loại và chấm điểm")
     score_.add_argument("--errors", action="store_true", help="in từng case agent làm sai")
     agent = sub.add_parser("agent", help="cho agent đọc dòng tiền chưa rõ (cần GEMINI_API_KEY)")
@@ -137,7 +160,7 @@ def main() -> None:
     show.add_argument("--public", action="store_true", help="mở cho mọi người, mỗi người một sổ")
     for p in (web, show):
         p.add_argument("--port", type=int, default=8000)
-    for p in (gen, score_, agent, check, web, late, show):
+    for p in (gen, own, score_, agent, check, web, late, show):
         p.add_argument("--data", type=Path, default=Path("data-demo" if p is show else "data"))
     args = parser.parse_args()
 
@@ -150,6 +173,8 @@ def main() -> None:
                 folder = args.data / f"{made.start:%Y-%m}" if args.periods else args.data
                 made.save(folder)
                 print(f"Đã sinh {len(made.orders)} đơn hàng vào {folder}")
+        elif args.command == "import":
+            import_files(args.config, args.data)
         elif args.command == "run":
             run(args.data, args.errors)
         elif args.command == "verify":

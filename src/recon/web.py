@@ -20,7 +20,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from .ledger import Choice, Decision, Ledger, Refused
-from .models import KINDS, OK, UNKNOWN, actions_for, bank_name, contract_fee
+from .models import KINDS, OK, UNKNOWN, actions_for, bank_name
 from .summary import Summary
 
 PAGE = Path(__file__).parent / "page"
@@ -185,8 +185,6 @@ def build_app(
             line["reading"] = reading and reading.model_dump()
             line["linked_to"] = linked.get(line_id, "")
             line["claimed_by"] = claimed.get(line_id, "")
-        for s in facts["settlement"]:
-            s["agreed"] = contract_fee(s["gross"], s["channel"]) if s["type"] == "payment" else 0
         ours = {} if facts["batch"] else {s["batch_id"]: None for s in facts["settlement"]}
         return Json(
             {
@@ -269,7 +267,7 @@ def build_app(
         routes=[
             Route("/", index),
             Route("/api/cases", cases),
-            Route("/api/cases/{ref}", case),
+            Route("/api/cases/{ref:path}", case),
             Route("/api/decide", decide, methods=["POST"]),
             Route("/api/decide-group", decide_group, methods=["POST"]),
             Route("/api/undo", undo, methods=["POST"]),

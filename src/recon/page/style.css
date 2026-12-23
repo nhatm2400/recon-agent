@@ -44,7 +44,7 @@ header {
   padding: 10px 20px; border-bottom: 1px solid var(--line);
 }
 #progress { color: var(--soft); margin-right: auto; }
-#find { width: 260px; }
+#find { flex: 1 1 170px; max-width: 260px; }
 .who input { width: 130px; }
 
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: 220px minmax(300px, 400px) minmax(0, 1fr); }
@@ -147,7 +147,7 @@ th { border: 0; color: var(--soft); font-weight: 600; }
 @media (max-width: 620px) {
   header { padding: 10px 16px; }
   #notice { padding-inline: 16px; }
-  #find { width: 100%; }
+  #find { flex-basis: 100%; max-width: none; }
   .chain.of2, .chain.of3 { grid-template-columns: minmax(0, 1fr); justify-items: stretch; }
   .link { width: 4px; height: 26px; justify-self: center; }
   .link.broken { background: linear-gradient(var(--red) 0 34%, transparent 34% 66%, var(--red) 66%); }

@@ -1,13 +1,15 @@
+import re
 import shutil
 from dataclasses import replace
 from datetime import date, timedelta
+from itertools import cycle
 from pathlib import Path
 
 import pytest
 
 from recon.baseline import Prediction, by_names, by_rules
 from recon.generate import Generator, from_memos
-from recon.match import codes, one_off, reconcile
+from recon.match import reconcile
 from recon.memos import INJECTIONS, Memo
 from recon.models import (
     AMOUNT_MISMATCH,
@@ -44,8 +46,8 @@ PAID = BankLine("FT1", D1, 500_000, f"{REF} thanh toan")
 BACK = BankLine("FT2", D4, -500_000, f"HOAN TIEN DON {REF}")
 # Đơn trả qua cổng, và lô tiền chứa giao dịch đó.
 GATE = replace(ORDER, channel="gate_a")
-PAY = Settlement("GW1", BATCH, "gate_a", REF, "payment", D1, 500_000, 11_000, 489_000, D2)
-REFUND = replace(PAY, txn_id="GW2", type="refund", gross=-500_000, fee=0, net=-500_000)
+PAY = Settlement("GW1", BATCH, "gate_a", REF, "payment", D1, 500_000, 11_000, 489_000, D2, 11_000)
+REFUND = replace(PAY, txn_id="GW2", type="refund", gross=-500_000, fee=0, net=-500_000, agreed=0)
 PAYOUT = BankLine("FT3", D2, 489_000, f"CTT {BATCH} QUYET TOAN 1 GIAO DICH")
 REFUNDED = {"status": "refunded"}
 CUTOFF, NOTHING = date(2026, 11, 30), Carried([], [])
@@ -94,7 +96,7 @@ def test_both_channels_reach_the_same_conclusion_from_the_amounts(order, amounts
     ]
     assert labels([replace(ORDER, **order)], [], bank)[REF] == expected
     rows = [
-        replace(PAY, txn_id=f"GW{i}", gross=x, fee=x * 22 // 1000, net=x - x * 22 // 1000)
+        replace(PAY, txn_id=f"GW{i}", gross=x, fee=11_000, net=x - 11_000)
         if x > 0
         else replace(REFUND, txn_id=f"GW{i}", gross=x, net=x)
         for i, x in enumerate(amounts)
@@ -187,12 +189,100 @@ def test_near_the_cutoff_the_money_may_still_come():
     )
 
 
-def test_near_miss_search_finds_exactly_one_wrong_character():
-    def close(memo):
-        return any(set(one_off(REF)) & set(one_off(code)) for code in codes(memo))
+@pytest.mark.parametrize(
+    ("memo", "found"),
+    [
+        ("CTT DHABCDEFGK X", True),
+        ("dh abcd-efgh", True),
+        ("OHABCDEFGH", True),
+        ("CTT DHABCDEFKK X", False),  # sai hai ký tự
+        ("DHABCDEFG", False),
+        ("", False),
+    ],
+)
+def test_near_miss_search_finds_exactly_one_wrong_character(memo, found):
+    assert (REF in match([ORDER], [], [replace(PAID, memo=memo)]).misspelt) == found
 
-    assert close("CTT DHABCDEFGK X") and close("dh abcd-efgh") and close("OHABCDEFGH")
-    assert not close("CTT DHABCDEFKK X") and not close("DHABCDEFG") and not close("")
+
+@pytest.mark.parametrize(
+    ("ref", "memo"),
+    [
+        ("SP-2026/0001", "tt don sp-2026/0001 cam on"),
+        ("SP-2026/0001", "MBVCB.12.SP20260001.CT tu 99 LE VAN AN toi 1"),
+        ("SP-2026/0001", "tt SP 2026 0001"),
+        ("DH-2041", "DH 2041 cam on shop"),
+        ("DH-2041", "MBVCB.12.dh.2041.CT tu 99 LE VAN AN toi 1"),
+        ("#1001", "TT 1001 ao thun"),
+        (REF, "dhabcdefgh-c An ck"),
+    ],
+)
+def test_order_codes_of_any_shape_are_found_in_the_memo(ref, memo):
+    assert labels([replace(ORDER, ref=ref)], [], [replace(PAID, memo=memo)]) == {ref: OK}
+
+
+@pytest.mark.parametrize(
+    ("ref", "memo"),
+    [
+        ("A-1", "size A 1 cai"),
+        ("DH-2041", "DH 20411"),
+        ("DHAB2041", "DHAB 2041"),
+        (
+            "705901",
+            "MBVCB.7054342510.705901.ck ao.CT tu 99 LE VAN AN toi 1",
+        ),  # số do ngân hàng thêm
+    ],
+)
+def test_loose_words_are_not_an_order_code(ref, memo):
+    assert labels([replace(ORDER, ref=ref)], [], [replace(PAID, memo=memo)]) != {ref: OK}
+
+
+@pytest.mark.parametrize("style", ["DH-{}", "#{}", "SP/26/{}", "{}"])
+def test_other_code_styles_never_lose_or_misplace_a_payment(style):
+    """Đổi mã đơn của cả bộ dữ liệu sang kiểu khác, khách ghi mã theo nhiều cách."""
+    g = Generator(3000, 0).run()
+    refs = sorted({o.ref for o in g.orders} | {s.ref for s in g.settlement})
+    new = {ref: style.format(100_000 + 37 * i) for i, ref in enumerate(refs)}
+    apart, joined = (lambda c: re.sub(r"\W", " ", c)), (lambda c: re.sub(r"\W", "", c))
+    ways = cycle([str, str.lower, apart, joined])
+
+    def rewrite(memo):
+        return re.sub("DH[A-Z0-9]{8}", lambda m: next(ways)(new.get(m[0], m[0])), memo)
+
+    result = match(
+        [replace(o, ref=new[o.ref]) for o in g.orders],
+        [replace(s, ref=new[s.ref]) for s in g.settlement],
+        [replace(b, memo=rewrite(b.memo)) for b in g.bank],
+        cutoff=g.cutoff,
+    )
+    s = score(result, by_rules(result), [replace(t, ref=new.get(t.ref, t.ref)) for t in g.truth])
+    assert (s["false_matches"], s["false_alarms"], s["wrong_links"]) == ([], [], [])
+
+
+def test_numbered_codes_are_never_guessed():
+    """Mã đánh số liên tiếp thì sai một ký tự là thành mã của đơn khác."""
+    orders = [replace(ORDER, ref=f"DH{n:08}") for n in range(20)]
+    result = match(orders, [], [replace(PAID, memo="DH00000021 ck")])
+    assert result.misspelt == {}
+    spaced = match(orders, [], [replace(PAID, memo="DH 0000 0007 ck")])  # đủ mã, chỉ thêm dấu cách
+    assert list(spaced.misspelt) == ["DH00000007"]
+
+
+@pytest.mark.parametrize("rows", [[ORDER, replace(ORDER, ref="DH-ABCDEFGH")], [ORDER, ORDER]])
+def test_two_orders_with_the_same_code_are_rejected(rows):
+    with pytest.raises(ValueError, match="hai đơn cùng mã"):
+        match(rows, [], [])
+    with pytest.raises(ValueError, match="vừa là mã đơn vừa là mã lô"):
+        match([ORDER], [replace(PAY, batch_id=REF)], [])
+
+
+def test_a_payout_without_the_batch_code_is_found_by_date_and_amount():
+    line = replace(PAYOUT, memo="CONG THANH TOAN A CHUYEN TIEN")
+    [found] = by_rules(match([GATE], [PAY], [line]))
+    assert (found.ref, found.label, found.bank_id) == (BATCH, WRONG_REF, "FT3")
+    for other in (replace(line, amount=488_999), replace(line, booked=D3)):
+        assert labels([GATE], [PAY], [other])[BATCH] == MISSING_RECORD
+    twice = [line, replace(line, line_id="FT9")]
+    assert labels([GATE], [PAY], twice)[BATCH] == UNKNOWN
 
 
 def test_a_near_miss_reference_beats_a_matching_name():
@@ -359,7 +449,6 @@ def test_same_seed_same_files_and_round_trip(tmp_path):
         ("2026-11-10", "10/11/2026", "dòng 2: created không hợp lệ"),
         (",paid", "", "dòng 2: thiếu ô status"),
         ("paid", "PAID?", "status phải là"),
-        ("transfer", "gate_c", "channel phải là"),
         ("amount", "tien", "thiếu cột amount"),
     ],
 )
