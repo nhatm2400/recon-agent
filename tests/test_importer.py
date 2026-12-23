@@ -4,6 +4,7 @@ import csv
 import shutil
 import sys
 import zipfile
+from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
 
@@ -30,7 +31,8 @@ def example(tmp_path, *changes):
 
 @pytest.mark.parametrize(
     "text",
-    ["5/11/2026", "05-11-2026 23:10", "10:02:11 05/11/2026", "2026-11-05T08:00:00+07:00"],
+    ["5/11/2026", "05-11-2026 23:10", "10:02:11 05/11/2026", "2026-11-05T08:00:00+07:00"]
+    + ["20261105", "20261105091422"],
 )
 def test_dates_are_read_day_first(text):
     assert to_date(text) == date(2026, 11, 5)
@@ -49,6 +51,7 @@ def test_unclear_dates_are_refused(text):
         ("1.250.000 đ", 1_250_000),
         ("1,250,000.00 VND", 1_250_000),
         ("1.250.000,00₫", 1_250_000),
+        ("1250000.00000", 1_250_000),
         ("+50.000", 50_000),
         ("-50000", -50_000),
         ("(50,000)", -50_000),
@@ -62,7 +65,8 @@ def test_money_is_read_with_either_separator(text, amount):
 
 
 @pytest.mark.parametrize(
-    "text", ["", "12.5", "1250.75", "1.25E+06", "1,250.000", "12,50,000", "5k"]
+    "text",
+    ["", "12.5", "1250.75", "1.25E+06", "1,250.000", "1250.000", "1.250.00", "12,50,000", "5k"],
 )
 def test_unclear_amounts_are_refused(text):
     with pytest.raises(ValueError, match="không đọc được số tiền"):
@@ -163,6 +167,110 @@ def test_the_example_files_work_from_the_command_line(tmp_path, monkeypatch, cap
     recon("generate", "--n", "50", "--data", tmp_path)
     with pytest.raises(SystemExit, match="đang có dữ liệu giả"):
         recon("import", EXAMPLE / "nhap.toml", "--data", tmp_path)
+
+
+def stripe(rows):
+    """docs.stripe.com/reports/report-types/payout-reconciliation"""
+    columns = {
+        "batch_id": "automatic_payout_id",
+        "payout": "automatic_payout_effective_at",
+        "txn_id": "balance_transaction_id",
+        "paid": "created",
+        "ref": "order_id",
+        "type": "reporting_category",
+        "gross": "gross",
+        "fee": "fee",
+        "net": "net",
+    }
+    lines = [
+        (s.batch_id, f"{s.payout} 00:00:00", s.txn_id, f"{s.paid} 08:30:15", s.ref)
+        + ("charge" if s.gross > 0 else "refund", s.gross, s.fee, s.net)
+        for s in rows
+    ]
+    return [columns.values(), *lines], columns, {"charge": "payment"}
+
+
+def antom(rows):
+    """docs.antom.com/ac/reconcile/settlement_details: có dòng phí riêng, và <END> ở cuối."""
+    columns = {
+        "batch_id": "settlementBatchId",
+        "txn_id": "transactionId",
+        "ref": "referenceTransactionId",
+        "type": "transactionType",
+        "paid": "transactionCreationTime",
+        "gross": "transactionAmountValue",
+        "net": "settlementAmountValue",
+        "payout": "settlementInitiatedDate",
+    }
+    lines = [
+        (s.batch_id, s.txn_id, s.ref, "PAYMENT" if s.gross > 0 else "REFUND")
+        + (f"{s.paid}T08:30:15+07:00", s.gross, s.net, f"{s.payout}T02:00:00+07:00")
+        for s in rows
+    ]
+    batch, *_, day, _, _, payout = lines[0]
+    fee = (batch, "", "", "SETTLEMENT_FEE", day, "", -5500, payout)
+    values = {"PAYMENT": "payment", "REFUND": "refund", "SETTLEMENT_FEE": "fee"}
+    return [columns.values(), *lines, fee, fee, ["<END>"]], columns, values
+
+
+def two_c_two_p(rows):
+    """developer.2c2p.com/docs/batch-services-reconcile-report-non-ipp: không có dòng tiêu đề, dòng
+    đầu là tổng, tiền hoàn ghi số dương, phí và thuế của phí nằm ở hai cột."""
+    columns = {"batch_id": 1, "payout": 6, "paid": 8, "ref": 13, "type": 15}
+    columns |= {"gross": 18, "net": 30, "txn_id": 45}
+
+    def line(kind, cells):
+        return [kind if i == 3 else cells.get(i, "") for i in range(1, 68)]
+
+    first = rows[0]
+    lines = [line("H", {1: first.batch_id, 6: "14/05/2026", 8: "22/06/2026", 15: "000", 18: 1.5})]
+    for s in rows:
+        cells = {1: s.batch_id, 6: f"{s.payout:%d/%m/%Y}", 8: f"{s.paid:%d/%m/%Y}", 13: s.ref}
+        cells |= {15: "001" if s.gross > 0 else "005", 18: f"{abs(s.gross)}.00000"}
+        cells |= {21: f"{s.fee - 100}.00000", 22: "100.00000", 30: f"{abs(s.net)}.00000"}
+        lines.append(line("D", cells | {45: s.txn_id}))
+    return lines, columns, {"000": "skip", "001": "payment", "005": "refund"}
+
+
+@pytest.mark.parametrize("layout", [stripe, antom, two_c_two_p])
+def test_settlement_files_as_real_gateways_document_them(tmp_path, layout):
+    """Tên cột, cách viết ngày và số tiền theo tài liệu công khai của cổng, còn số liệu là giả."""
+    rows = [s for s in Generator(2000, 4).run().settlement if s.channel == "gate_a"]
+    lines, columns, values = layout(rows)
+    folder = shutil.copytree(EXAMPLE, tmp_path / "vi-du")
+    with (folder / "quyet-toan.csv").open("w", encoding="utf-8", newline="") as f:
+        csv.writer(f).writerows(lines)
+    config = folder / "nhap.toml"
+    text = config.read_text(encoding="utf-8")
+    mapping = {"file": "quyet-toan.csv", **columns}
+    config.write_text(
+        text[: text.index("\n[settlement]")]
+        + "\n[settlement]\nfixed = { channel = 'Ví A' }\n"
+        + "".join(f"{field} = {column!r}\n" for field, column in mapping.items())
+        + "[settlement.values]\n"
+        + "".join(f"{word} = {value!r}\n" for word, value in values.items())
+        + "[fees]\n'Ví A' = { percent = 2.2 }\n"
+        + text[text.index("[bank]") :],
+        encoding="utf-8",
+    )
+    found = Importer(config).settlement
+    assert [replace(s, channel="gate_a") for s in found if s.type != "fee"] == rows
+    fees = [(s.txn_id, s.batch_id, s.net) for s in found if s.type == "fee"]
+    first = rows[0]
+    code = f"PHI-{first.paid:%y%m%d}-{first.payout:%y%m%d}"
+    expected = [(code, first.batch_id, -5500), (f"{code}-2", first.batch_id, -5500)]
+    assert fees == (expected if layout is antom else [])
+
+
+def test_the_sign_and_the_fee_of_odd_payments(tmp_path):
+    changes = [
+        ("quyet-toan.csv", "890.000;16.020;873.980", "-890.000;0;-890.000"),  # đảo giao dịch
+        ("quyet-toan.csv", "275.000;4.125;270.875", "1.000;1.650;-650"),  # phí lớn hơn số tiền
+        ("nhap.toml", "{ percent = 1.5, fixed = 0 }", "{}"),  # không khai phí theo hợp đồng
+    ]
+    _, back, tiny, *_ = example(tmp_path, *changes).settlement
+    assert (back.type, back.gross, back.net, back.agreed) == ("refund", -890_000, -890_000, 0)
+    assert (tiny.gross, tiny.fee, tiny.net, tiny.agreed) == (1000, 1650, -650, 1650)
 
 
 def to_excel(path, twice=False):
@@ -286,7 +394,7 @@ def test_lines_that_share_a_code_stay_apart(tmp_path):
             'ref = "Mã đơn"',
             "tên Mã đơn. File có: STT, Mã đơn hàng",
         ),
-        ("nhap.toml", 'customer = "Khách hàng"', "customer =", "nhap.toml: .*line 8"),
+        ("nhap.toml", 'customer = "Khách hàng"', "customer =", "nhap.toml: .*line 9"),
         ("nhap.toml", 'customer = "Khách hàng"', "", "phần orders: thiếu customer"),
         ("nhap.toml", "customer =", "khach =", "phần orders: không có trường khach"),
         ("nhap.toml", "[bank]", "[ngan-hang]", "không có trường ngan-hang"),
@@ -295,6 +403,7 @@ def test_lines_that_share_a_code_stay_apart(tmp_path):
         ("nhap.toml", '"Thu hộ" = "skip"', "", "don-hang.csv dòng 13: chưa rõ 'Thu hộ' là gì"),
         ("nhap.toml", '"Ví A" = {', '"Ví B" = {', "chưa rõ 'Ví A' là gì"),
         ("nhap.toml", "amount_out =", "# ", "cần ghép cột amount"),
+        ("nhap.toml", 'balance = "Số dư"', "balance = 7", "tên 7. File có: Ngày giao dịch"),
         ("don-hang.csv", "2,DH-2042,", "2,DH-2041,", "dòng 7: đơn DH-2041 đã đọc ở trên"),
         ("don-hang.csv", "2,DH-2042,", "2,,", "dòng 7: thiếu mã đơn"),
         ("don-hang.csv", "2,DH-2042,", '2,"1,23457E+11",', "dòng 7: Excel đã rút gọn mã"),

@@ -97,7 +97,7 @@ class Settlement:
     batch_id: str
     channel: str
     ref: str
-    type: str  # payment | refund
+    type: str  # payment | refund | fee, fee là khoản cổng trừ thẳng vào lô, không của đơn nào
     paid: date
     gross: int  # âm nếu là hoàn tiền
     fee: int
@@ -142,7 +142,7 @@ _PARSE = {
 }
 _PARSE_FIELD = {
     (Order, "status"): one_of("paid", "refunded"),
-    (Settlement, "type"): one_of("payment", "refund"),
+    (Settlement, "type"): one_of("payment", "refund", "fee"),
 }
 
 

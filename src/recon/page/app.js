@@ -32,6 +32,7 @@ const SUMS = {
   orders: "Đơn ghi đã thanh toán",
   carried: "Kỳ trước chuyển sang",
   fees: "Phí cổng theo hợp đồng",
+  charges: "Phí khác cổng trừ vào lô tiền",
   came: "Tiền vào không ghi đúng mã đơn",
   went: "Tiền ra không ghi mã đơn",
 };

@@ -73,9 +73,9 @@ def build_desk(ledger: Ledger) -> MCPServer:
     @server.tool()
     def summarize() -> dict[str, Any]:
         """Vì sao tổng đơn hàng khác tổng sao kê. Mỗi dòng gồm tên khoản, số mục, số tiền. orders là
-        đơn ghi đã thanh toán, carried là kỳ trước chuyển sang, fees là phí theo hợp đồng, came và
-        went là tiền vào và tiền ra không ghi đúng mã, còn lại là các loại lệch. Mục chưa duyệt thì
-        tính theo đề xuất."""
+        đơn ghi đã thanh toán, carried là kỳ trước chuyển sang, fees là phí theo hợp đồng,
+        charges là phí khác cổng trừ vào lô tiền, came và went là tiền vào và tiền ra không ghi đúng
+        mã, còn lại là các loại lệch. Mục chưa duyệt thì tính theo đề xuất."""
         return summary.report(ledger.split()[0])
 
     @server.tool()

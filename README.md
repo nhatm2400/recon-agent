@@ -7,7 +7,7 @@
 - **Chính xác:** đúng 389/402 case khó trên 25.000 đơn chưa từng dùng để sửa, không gắn nhầm khoản nào. So tên bằng luật chỉ đúng 268/402 và gắn nhầm 47 khoản ([Kết quả](#kết-quả)).
 - **An toàn:** mô hình không có quyền ghi sổ, và khi đọc không được cho biết tên khách đang chờ tiền. Nhật ký duyệt chỉ ghi thêm, sửa trộm một dòng là bị phát hiện ([Duyệt và ghi sổ](#duyệt-và-ghi-sổ)).
 - **Khối lượng lớn:** đối soát 1.000.000 đơn trong khoảng nửa phút. Phần mô hình đọc cho 25.000 đơn tốn khoảng 0,03 USD.
-- **Dữ liệu của bạn:** đọc được file xuất từ phần mềm bán hàng, cổng thanh toán và ngân hàng, mới thử với file mẫu ([Dùng với file của bạn](#dùng-với-file-của-bạn)).
+- **Dữ liệu của bạn:** đọc được file Excel và CSV xuất từ phần mềm bán hàng, cổng thanh toán và ngân hàng, mới thử với số liệu giả ([Dùng với file của bạn](#dùng-với-file-của-bạn)).
 
 Mọi đơn hàng, tên khách và sao kê trong repo này đều là giả.
 
@@ -72,13 +72,14 @@ balance = "Số dư"
 memo = "Nội dung"
 ```
 
-- Nhận file Excel `.xlsx`, và CSV UTF-8 ngăn cách bằng dấu phẩy, chấm phẩy hoặc tab. File `.xls` đời cũ hay có mật khẩu thì mở bằng Excel rồi lưu lại. Phía trên dòng tiêu đề có tên ngân hàng, số tài khoản cũng được.
+- Nhận file Excel `.xlsx`, và CSV UTF-8 ngăn cách bằng dấu phẩy, chấm phẩy, gạch đứng hoặc tab. File `.xls` đời cũ hay có mật khẩu thì mở bằng Excel rồi lưu lại. Phía trên dòng tiêu đề có tên ngân hàng, số tài khoản cũng được. Không có dòng tiêu đề thì ghi số thứ tự cột thay cho tên cột, như `ref = 13`.
 - File Excel nhiều trang thì chương trình tự tìm trang có đủ các cột. Hai trang cùng có đủ thì dừng để bạn gộp lại, tránh bỏ sót một trang.
 - Excel hay tự rút gọn mã dài thành `1.23457E+11`, hoặc đảo ngày với tháng ở một phần của cột. Gặp hai kiểu này thì dừng và chỉ ra dòng nào.
 - Đọc được `05/11/2026 09:14`, `2026-11-05`, `1.250.000 đ`, `1,250,000.00`, `(50,000)`. Ngày luôn đứng trước tháng.
 - Mã đơn dạng nào cũng được, như `DH-2041`, `SP/26/0001` hay `#1001`. Khách ghi `dh2041` hay `DH 2041` vẫn nhận ra, trừ mã ngắn hơn 5 ký tự thì phải viết liền.
 - Chữ trong file như "Đã thanh toán", "Thu hộ" được khai một lần trong `values`. Gặp chữ chưa khai thì dừng và chỉ ra file nào, dòng nào, chứ không đoán.
 - Đơn nhiều món ghi thành nhiều dòng thì chỉ tính một lần. Dòng tổng cộng, đơn thu hộ và đơn chưa thanh toán được bỏ qua, có in ra số dòng để kiểm lại.
+- File của cổng không có cột phí thì phí là số tiền trừ thực nhận. Khoản cổng trừ thẳng vào lô tiền, như phí duy trì, khai là `fee` thì được tính vào lô và có dòng riêng trong bảng tổng kết.
 - Có cột số dư thì từng dòng được cộng thử. Nhờ vậy file thiếu dòng, hay ghép nhầm cột tiền vào với cột tiền ra, sẽ bị phát hiện ngay.
 
 Đọc file và duyệt đều chạy trên máy của bạn. Riêng lệnh `agent` gửi nội dung chuyển khoản tới Google, trong đó có tên người. Theo [điều khoản của Gemini API](https://ai.google.dev/gemini-api/terms), nội dung gửi bằng khóa miễn phí được dùng để cải thiện sản phẩm của Google, và người dùng không được gửi thông tin cá nhân. Vì vậy với dữ liệu thật thì phải dùng khóa của dự án có bật thanh toán, hoặc bỏ qua lệnh này: các dòng chưa rõ sẽ nằm ở nhóm "Cần quyết định" để người duyệt tự đọc.
@@ -303,7 +304,7 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 ## Giới hạn
 
 - Dữ liệu là giả và do cùng người viết luật sinh ra. Kết quả không cho biết độ chính xác trên dữ liệu thật.
-- Phần đọc file xuất mới được thử với file mẫu tự tạo, chưa thử với file thật của ngân hàng hay cổng nào.
+- Phần đọc file xuất chưa được thử với file thật của ngân hàng hay cổng nào. Mới thử với file mẫu tự tạo, và số liệu giả ghi theo tài liệu công khai của ba cổng: [Stripe](https://docs.stripe.com/reports/report-types/payout-reconciliation), [Antom](https://docs.antom.com/ac/reconcile/settlement_details) và [2C2P](https://developer.2c2p.com/docs/batch-services-reconcile-report-non-ipp).
 - Phần người gửi tự viết trong nội dung chuyển khoản được gửi tới Gemini, trong đó có tên người. Dữ liệu ở đây là giả, còn dữ liệu thật thì xem phần [Dùng với file của bạn](#dùng-với-file-của-bạn).
 - Câu nước đôi vẫn có thể bị gắn nhầm: `ban thao hop dong, thanh toan dot 1` từng được đọc thành khách tên Thảo. Vì vậy đề xuất dựa vào mô hình luôn phải có người duyệt từng đơn.
 - Mới tách được tên chủ tài khoản trong nội dung kiểu Vietcombank (`MBVCB...CT tu`). Ngân hàng khác ghi kiểu khác thì mô hình đọc nguyên cả dòng.

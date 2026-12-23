@@ -236,7 +236,8 @@ def reconcile(
     for order in carried.orders:
         case_of(order.ref, False).carried = True
     for row in settlement:
-        case_of(row.ref, False).settlement.append(row)
+        if row.type != "fee":
+            case_of(row.ref, False).settlement.append(row)
         case_of(row.batch_id, True).settlement.append(row)
     for row in carried.settlement:  # đã so với đơn ở kỳ trước, nay chỉ còn chờ tiền của cả lô
         case = case_of(row.batch_id, True)

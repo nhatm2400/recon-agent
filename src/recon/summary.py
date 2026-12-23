@@ -51,6 +51,9 @@ class Summary:
         paid = [order.amount for order in orders if order.status == "paid"]
         self.orders, self.due = len(paid), sum(paid)
         self.fees = sum(agreed_fees(c) for c in cases if not c.is_batch)
+        rows = (s for c in cases if c.is_batch for s in c.settlement if s.type == "fee")
+        old = {s.txn_id for s in book.result.carried.settlement}
+        self.charges = [s.net for s in rows if s.txn_id not in old]
         self.proposed = {p.ref: p for p in book.proposals()}
         # Dòng sao kê không gắn được với riêng đơn nào hay lô nào.
         shared = {b.line_id: b for c in book.result.cases for b in c.shared}
@@ -81,6 +84,7 @@ class Summary:
             ("orders", self.orders, self.due),
             *([("carried", carried, old.amount)] if carried else []),
             ("fees", 0, -self.fees),
+            *([("charges", len(self.charges), sum(self.charges))] if self.charges else []),
             *((kind, count[kind], amount[kind]) for kind in (*KINDS, UNKNOWN, OK) if count[kind]),
             ("came", len(came), sum(came)),
             ("went", len(went), sum(went)),
