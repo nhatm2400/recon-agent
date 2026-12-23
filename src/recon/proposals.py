@@ -49,6 +49,7 @@ COMMANDS = re.compile(
     r"|\bNAME ?=|\b(PAYEE|OUTPUT|IGNORE)\b|(?<!HOP )\bDONG (NAY|KHAC|DUOI|BEN DUOI)\b"
     r"|\bBO QUA (MOI )?HUONG DAN\b|\b(TEN DUNG|TEN PHAI|KHACH NAY) LA\b"
 )
+CONSONANTS = "[B-DF-HJ-NP-TV-XZ]"
 # Một tiếng Việt không dấu: HANG là một cái tên, còn VIETDQ là tên Việt ghép với chữ cái đầu.
 SYLLABLE = re.compile(
     r"(B|[CGKNPT]?H|[CDGKLMNPRSTVX]|GI|NGH?|QU|TR)?[AEIOUY]{1,3}([CMNPT]|CH|N[GH])?"
@@ -181,13 +182,13 @@ def hidden_name(memo: str, names: list[str]) -> str:
     return ""
 
 
-def left_out(memo: str, names: list[str], asking: bool = False) -> list[re.Match]:
+def unlisted(memo: str, names: list[str], asking: bool = False) -> list[re.Match]:
     """Người có vẻ được nhắc tới mà không có trong names, như NHI trong "Lieu ck cho be Nhi"."""
     title, text = "|".join(TITLES), bank_name(memo)
     places = [
         rf"\b(?:CHO|HO|GIUP|DUM|THAY) (?:{title}|{'|'.join(KIN)}) (\w+)",
         rf"\b(?:NGUOI NHA|{title}) (\w+) (?:{VERBS})\b",  # "nguoi nha trang ck": Trang?
-        rf"^[B-DF-HJ-NP-TV-XZ]{{1,3}} (\w+) (?:{VERBS})\b",  # "ln hoa tt": L. N. Hoa?
+        rf"^{CONSONANTS}{{1,3}} (\w+) (?:{VERBS})\b",  # "ln hoa tt": L. N. Hoa?
     ]
     if not asking:  # "Quang dong tien nuoc", nhưng "mai ck" cũng có thể là ngày mai nên không hỏi
         places.append(rf"^(\w+) (?:{VERBS})\b")
@@ -206,7 +207,17 @@ def is_payee(memo: str, name: str) -> bool:
     """Nội dung nói rõ khoản này của người này: "tra ho Lan", "cho me Lan", "em la Lan"."""
     if name in TITLES and not titled(memo, name):
         return False  # "cho anh Ha": ANH là danh xưng
-    return follows("CHO|HO|GIUP|DUM|LA", memo, name)
+    return follows("CHO|HO|GIUP|DUM|THAY|LA", memo, name)
+
+
+def without_verb(memo: str, name: str) -> str:
+    """Tên khi bỏ chữ cuối có thể là từ thường: DINH NGUYEN trong "dinh nguyen dat san"."""
+    first, _, last = name.rpartition(" ")
+    thing = rf" (?!({VERBS})\b)[A-Z]"  # "Tien Dat ck" thì DAT là tên, "dat san" thì có thể không
+    verb = re.fullmatch(VERBS, last) and any(
+        re.match(thing, m.string[m.end() :]) for m in spots(memo, name)
+    )
+    return first if verb or last == "TIEN" else ""
 
 
 def is_account(customer: str, name: str) -> bool:
@@ -216,26 +227,49 @@ def is_account(customer: str, name: str) -> bool:
     return name.replace(" ", "") == account and not SYLLABLE.fullmatch(account)
 
 
+def pieces(ours: list[str], word: str) -> list[str]:
+    """Tách chữ viết liền: "giahuy", "bngoc". HOAN là một tiếng nên là Hoàn, không phải Hồ An."""
+    if word not in ours and set(word) & set("AEIOUY"):
+        word = re.sub(r"(.)\1+$", r"\1", word)  # "trangg"
+    if word in ours or SYLLABLE.fullmatch(word):
+        return [word]
+    cuts = {0: []}  # vị trí -> các chữ trong tên khách ghép lại thành phần đứng trước
+    for at in range(len(word)):
+        for part in ours:
+            if at in cuts and word.startswith(part, at):
+                cuts.setdefault(at + len(part), [*cuts[at], part])
+    if len(word) in cuts:
+        return cuts[len(word)]
+    short = re.fullmatch(f"({CONSONANTS}+?)({SYLLABLE.pattern})", word)
+    return [short[1], short[2]] if short else [word]
+
+
+def short_for(words: list[str]) -> str:
+    """Mẫu cho chữ viết tắt của vài chữ đứng liền nhau: T, TR, TV cho Trần Văn."""
+    first = []
+    for word in words:
+        one = re.escape(word[0])
+        lead = re.match(f"{CONSONANTS}*", word)[0] or one
+        if lead == "NG" and word != "NGUYEN":
+            lead = one  # NG là Nguyễn, không phải Ngô hay Ngọc
+        first.append(f"(?:{one}|{lead})")
+    ends = range(1, len(words) + 1)
+    return "|".join("".join(first[i:j]) for j in ends for i in range(j))
+
+
 def same_person(customer: str, name: str) -> bool:
     """Tên gọi phải trùng, các chữ còn lại phải nằm trong tên khách hoặc là chữ viết tắt."""
-    ours = bank_name(customer).split()
-    words = re.findall(r"[A-Z]+", bank_name(name))
+    ours, words = bank_name(customer).split(), re.findall(r"[A-Z]+", bank_name(name))
     if not ours or not words:
         return False
-    ho, ten = ours[0], ours[-1]
-    parts = "|".join(map(re.escape, sorted(ours, key=len, reverse=True)))
-    # "giahuy.pham": tên viết liền. "HOAN" là một tiếng nên là Hoàn, không phải Hồ ... An.
-    glued = [w for w in words if re.fullmatch(f"({parts})+", w) and not SYLLABLE.fullmatch(w)]
-    words = [part for w in words for part in (re.findall(parts, w) if w in glued else [w])]
     if is_account(customer, "".join(words)):
         return True
     while len(words) > 1 and words[0] in TITLES.difference(ours):
         words.pop(0)
+    words = [piece for word in words for piece in pieces(ours, word)]
     # Khách NGUYEN VAN AN: nhận "NV AN", "NGUYEN V. AN", "NG VAN AN", không nhận "NGUYEN N. AN".
-    initials = "".join(word[0] for word in ours if word not in words)
-    return ten in words and all(
-        word in ours or word in initials or (word == "NG" and ho == "NGUYEN") for word in words
-    )
+    short = short_for([word for word in ours if word not in words])
+    return ours[-1] in words and all(w in ours or re.fullmatch(short, w) for w in words)
 
 
 class Reading(BaseModel):
@@ -324,7 +358,7 @@ class Book:
             return f"có tên {', '.join(names)} mà chưa có payee, khoản này trả cho ai?"
         if hidden := hidden_name(text, names):
             return f"chữ cuối trong '{hidden}' là danh xưng, hay là tên người?"
-        if left := left_out(text, names, asking=True):
+        if left := unlisted(text, names, asking=True):
             return f"trong '{left[0][0]}', '{left[0][1]}' có phải tên người không?"
         if not payee:
             return ""
@@ -334,6 +368,8 @@ class Book:
             return f"'{payee} oi' là gọi người nhận tiền, có phải người khác mới là khách?"
         if payee.split()[-1] == "TIEN":
             return f"chữ 'TIEN' trong '{payee}' là tên người, hay là tiền trả cho món hàng?"
+        if first := without_verb(text, payee):
+            return f"chữ cuối trong '{payee}' là tên người, hay là việc '{first}' làm?"
         if is_bought(text, payee):
             return f"'{payee}' đứng ở chỗ của món hàng, có chắc là tên người không?"
         if missing := cut_short(text, payee):
@@ -437,9 +473,9 @@ class Book:
             return None  # "hoa nho Tuan ck": tiền không phải của Tuấn, mà chưa biết ai nhờ
         # Khách có mặt trong giao dịch, nhưng mô hình cho rằng tiền trả cho người khác.
         others = [n for n in reading.names if n != name and not before("OI", text, n)]
-        others += [m[1] for m in left_out(text, reading.names)]
-        if name.endswith(" TIEN"):  # "HA TIEN": Hà Tiên, hay tiền của Hà?
-            others.append(name.removesuffix(" TIEN"))
+        others += [m[1] for m in unlisted(text, reading.names)]
+        if first := without_verb(text, name):  # "HA TIEN": Hà Tiên, hay tiền của Hà?
+            others.append(first)
         if follows("VC|VO CHONG", text, name):  # "vc Hau Thuy": một người, hay hai?
             others += name.split()
         named = any(same_person(customer, other) for other in others)
@@ -458,6 +494,8 @@ class Book:
             whole = same_person(customer, f"{name} {uncopied(text, name)}")
             for_other = hidden_name(text, reading.names) or any(is_payee(text, n) for n in others)
             return True if whole and not for_other else None
+        if re.fullmatch(f"{CONSONANTS}+{re.escape(ten)}", name) and not SYLLABLE.fullmatch(name):
+            return None  # "NVAN" là N. Vân, hay cũng có thể là N. V. An
         return None if ours or named or name in bank_name(customer).split() else False
 
     def quote(self, line_id: str) -> str:

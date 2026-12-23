@@ -90,6 +90,8 @@ def test_the_person_asking_for_help_is_the_payee(tmp_path):
         # Mô hình bỏ sót người được trả hộ, chép thiếu chữ viết tắt, hay coi món hàng là tên.
         ("Nguyễn Thị Liễu", "chi Lieu gui tien hoc cho be Nhi", "LIEU", ["LIEU"], "'NHI' có phải"),
         ("Lê Văn Anh", "LE VAN ANH ck cho a Chi", "LE VAN ANH", ["LE VAN ANH"], "'CHO A CHI'"),
+        ("Trần Văn Bảy", "Thuy tt thay chu Bay", "THUY", ["THUY", "BAY"], "'BAY'"),
+        ("Lê Thị Mỹ", "my tra tien hang", "MY TRA", ["MY TRA"], "việc 'MY' làm"),
         ("Trần Đức Sơn", "NV SON tt the game", "SON", ["SON"], "'NV' đứng cạnh"),
         ("Hồ Văn Dũng", "anh gui tien dung cu lam banh", "DUNG", ["DUNG"], "của món hàng"),
         ("Nguyễn Minh Tuấn", "thanh toan goi tap 1 tuan", "TUAN", ["TUAN"], "của món hàng"),
@@ -217,6 +219,9 @@ def test_customer_named_in_another_role_needs_a_person(tmp_path):
         ("Vũ Minh Khoa", "Quang dong tien nuoc thay cho co Lan", ["LAN"], MISSING_RECORD),
         ("Trần Công Hậu", "vc Hau Thuy ck tien tu bep", ["HAU THUY"], UNKNOWN),
         ("Trần Công Nam", "vc Hau Thuy ck tien tu bep", ["HAU THUY"], MISSING_RECORD),
+        ("Nguyễn Văn An", "nvan ck tien ao", ["NVAN"], UNKNOWN),
+        ("Nguyễn Văn Định", "dinh nguyen dat san 19h", ["DINH NGUYEN DAT"], UNKNOWN),
+        ("Nguyễn Văn Tiến", "tran tien dat ck", ["TRAN TIEN DAT"], MISSING_RECORD),
         # "binh giu nhiet" bị coi là khách tên Bình: khoản này vẫn là của ai đó tên Toàn.
         ("Đỗ Gia Toàn", "DG TOAN tt binh giu nhiet", ["DG TOAN", "BINH"], UNKNOWN),
         ("Đỗ Gia Nam", "DG TOAN tt binh giu nhiet", ["DG TOAN", "BINH"], MISSING_RECORD),
@@ -272,6 +277,16 @@ def test_every_name_is_checked_and_the_payee_is_one_of_them(tmp_path):
         ("Đinh Quốc Việt", "vietdq", True),
         ("Đinh Quốc Việt", "VIET DQ", True),
         ("Phạm Gia Huy", "GIAHUY.PHAM", True),
+        ("Trần Gia Trang", "TRANGIATRANG", True),
+        ("Trần Đình Trọng", "TR DINH TRONG", True),
+        ("Trương Thị Hoa", "TRTH HOA", True),
+        ("Ngô Văn An", "NG VAN AN", False),  # NG là Nguyễn
+        ("Đỗ Thị Bích Ngọc", "BNGOC", True),
+        ("Đỗ Thị Bích Ngọc", "DTBNGOC", True),
+        ("Nguyễn Văn Ngọc", "BNGOC", False),
+        ("Nguyễn Văn An", "NVAN", False),  # N. Vân
+        ("Lê Thu Trang", "TRANGG", True),
+        ("Đặng Tuệ An (Q1)", "T AN", False),  # tên khách có dấu lạ thì không khớp, cũng không lỗi
         ("Nguyễn Thị Thu Hương", "THUHUONGNGUYEN", True),
         ("Hồ Văn An", "HOAN", False),  # Hoàn là một cái tên, không phải Hồ An viết liền
         ("Nguyễn Gia Hà", "HANG", False),  # Hằng, không phải Hà N. G.
