@@ -114,6 +114,7 @@ def carry(data: Path, reader: str, to: Path) -> None:
     late.save(to)
     what = f"{len(late.orders)} đơn và {len(late.batches)} lô tiền"
     print(f"Đã chuyển {what}, tổng {money(late.amount)}, sang {to}")
+    print(f"Kèm {len(late.past)} đơn khác, để kỳ sau nhận ra khoản hoàn tiền của chúng.")
     if left := [p for p in ledger.book.proposals() if p.ref not in done]:
         unclear = sum(p.label == UNKNOWN for p in left)
         print(f"Còn {len(left)} mục chưa duyệt nên đang lấy theo đề xuất, trong đó {unclear} mục")

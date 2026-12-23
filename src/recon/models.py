@@ -3,13 +3,15 @@
 import csv
 import unicodedata
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
 
 TRANSFER = "transfer"  # khách chuyển khoản thẳng, mọi kênh khác là tên một cổng thanh toán
 PAY_DAYS = 2  # khách chuyển khoản ngay trong ngày đặt, hoặc trễ tối đa chừng này ngày
+KEEP_DAYS = 90  # kỳ sau còn nhớ những đơn đặt trong chừng này ngày, và mọi đơn còn nợ khách
+NTH = "~"  # đứng trước số thứ tự khi vài dòng trong một file chung mã
 # Ngày lễ cổng không chuyển tiền, cập nhật theo từng năm. 24/11 là ngày nghỉ lễ từ năm 2026.
 HOLIDAYS = {date(2026, 11, 24), date(2027, 1, 1)}
 
@@ -40,7 +42,7 @@ KINDS = (
 # Việc cần làm do code quyết định theo loại lệch, mô hình không tự nghĩ ra hành động.
 ACTIONS = {
     FEE_MISMATCH: "Khiếu nại phí với cổng thanh toán",
-    TIMING: "Chờ sao kê kỳ sau",
+    TIMING: "Chờ dữ liệu kỳ sau",
     DUPLICATE: "Tạo yêu cầu hoàn khoản trả thừa",
     REFUND_UNRECORDED: "Cập nhật đơn thành đã hoàn tiền",
     REFUND_MISSING: "Hoàn tiền cho khách",
@@ -74,6 +76,11 @@ def bank_name(name: str) -> str:
     return "".join(c for c in text if not unicodedata.combining(c)).upper()
 
 
+def own_code(code: str) -> str:
+    """Bỏ số thứ tự, vì file kỳ sau có thể không còn đủ các dòng chung mã, hoặc xếp ngược lại."""
+    return code.partition(NTH)[0]
+
+
 @dataclass(frozen=True, slots=True)
 class Order:
     ref: str
@@ -84,9 +91,34 @@ class Order:
     status: str  # paid | refunded
 
     @property
+    def key(self) -> str:
+        return self.ref
+
+    @property
     def pay_days(self) -> list[date]:
         """Những ngày mà khoản khách chuyển cho đơn này có thể về."""
         return [self.created + timedelta(days=i) for i in range(PAY_DAYS + 1)]
+
+    @property
+    def due(self) -> int:
+        """Số tiền bên bán được giữ."""
+        return self.amount if self.status == "paid" else 0
+
+
+@dataclass(frozen=True, slots=True)
+class PastOrder(Order):
+    """Đơn đã xét ở kỳ trước, giữ lại để nhận ra khoản hoàn tiền hay trả thêm về sau."""
+
+    received: int  # tiền đã thu trừ tiền đã hoàn, tính đến hết kỳ trước
+
+    @classmethod
+    def of(cls, order: Order, received: int) -> "PastOrder":
+        return cls(*(getattr(order, name) for name in Order.__dataclass_fields__), received)
+
+    @property
+    def owed(self) -> int:
+        """Tiền còn nợ khách: đơn hủy mà chưa hoàn, hoặc phần khách trả thừa."""
+        return max(0, self.received - self.due)
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +137,10 @@ class Settlement:
     payout: date  # ngày cổng hẹn chuyển cả lô về ngân hàng
     agreed: int  # phí theo hợp đồng
 
+    @property
+    def key(self) -> str:
+        return f"{self.paid} {self.channel} {own_code(self.txn_id)} {self.gross}"
+
 
 @dataclass(frozen=True, slots=True)
 class BankLine:
@@ -112,6 +148,17 @@ class BankLine:
     booked: date
     amount: int  # dương là tiền vào, âm là tiền ra
     memo: str
+
+    @property
+    def key(self) -> str:
+        return f"{self.booked} {own_code(self.line_id)} {self.amount}"
+
+
+@dataclass(frozen=True, slots=True)
+class Seen:
+    """Một dòng sao kê hay một giao dịch qua cổng đã tính ở kỳ trước."""
+
+    key: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,16 +189,23 @@ _PARSE = {
 }
 _PARSE_FIELD = {
     (Order, "status"): one_of("paid", "refunded"),
+    (PastOrder, "status"): one_of("paid", "refunded"),
     (Settlement, "type"): one_of("payment", "refund", "fee"),
 }
 
 
 @dataclass(frozen=True)
 class Carried:
-    """Các khoản kỳ trước chưa thấy tiền về: đơn chuyển khoản, và giao dịch của lô tiền còn chờ."""
+    """Các khoản kỳ trước chưa thấy tiền về: đơn chuyển khoản, và giao dịch của lô tiền còn chờ.
+
+    Kèm các đơn khác của kỳ trước, vì kỳ này khách vẫn có thể được hoàn tiền, và mã của những
+    dòng đã tính, vì file kỳ này có thể được xuất chồng vài ngày với kỳ trước.
+    """
 
     orders: list[Order]
     settlement: list[Settlement]
+    past: list[PastOrder] = field(default_factory=list)
+    seen: set[str] = field(default_factory=set)
 
     @property
     def batches(self) -> set[str]:
@@ -159,18 +213,33 @@ class Carried:
 
     @property
     def amount(self) -> int:
-        return sum(o.amount for o in self.orders) + sum(s.net for s in self.settlement)
+        return sum(o.due for o in self.orders) + sum(s.net for s in self.settlement)
+
+    @property
+    def refs(self) -> set[str]:
+        return {o.ref for o in (*self.orders, *self.past)}
+
+    def refresh(self, orders: list[Order]) -> tuple[list[Order], "Carried"]:
+        """Đơn cũ có mặt lại trong file kỳ này thì lấy thông tin mới, chứ không tính hai lần."""
+        old = self.refs
+        now = {o.ref: o for o in orders if o.ref in old}
+        waiting = [now.get(o.ref, o) for o in self.orders]
+        past = [PastOrder.of(now[o.ref], o.received) if o.ref in now else o for o in self.past]
+        return [o for o in orders if o.ref not in old], replace(self, orders=waiting, past=past)
 
     def save(self, folder: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
         write_csv(folder / "carried_orders.csv", self.orders, Order)
         write_csv(folder / "carried_settlement.csv", self.settlement, Settlement)
+        write_csv(folder / "carried_past.csv", self.past, PastOrder)
+        write_csv(folder / "carried_seen.csv", [Seen(key) for key in sorted(self.seen)], Seen)
 
     @classmethod
     def load(cls, folder: Path) -> "Carried":
-        files = (("carried_orders.csv", Order), ("carried_settlement.csv", Settlement))
-        found = ((folder / name, row) for name, row in files)
-        return cls(*(read_csv(path, row) if path.exists() else [] for path, row in found))
+        files = {"orders": Order, "settlement": Settlement, "past": PastOrder, "seen": Seen}
+        found = ((folder / f"carried_{name}.csv", row) for name, row in files.items())
+        *rows, seen = (read_csv(path, row) if path.exists() else [] for path, row in found)
+        return cls(*rows, {row.key for row in seen})
 
 
 def write_csv(path: Path, rows: list, cls: type) -> None:

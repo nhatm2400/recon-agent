@@ -1,6 +1,7 @@
 """Hai MCP server: một cho agent đọc tên, một cho trợ lý AI hỏi về cả kỳ. Không ai ghi sổ được."""
 
 import argparse
+import sys
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -24,12 +25,18 @@ def load_book(data: Path, model: str) -> Book:
     files = (("orders", Order), ("settlement", Settlement), ("bank", BankLine))
     orders, settlement, bank = (read_csv(data / f"{name}.csv", row) for name, row in files)
     carried = Carried.load(data)
-    twice = {o.ref for o in orders} & {o.ref for o in carried.orders}
-    twice |= {s.txn_id for s in settlement} & {s.txn_id for s in carried.settlement}
-    if twice:
-        raise ValueError(f"{min(twice)} vừa có ở kỳ này vừa được chuyển từ kỳ trước sang")
     if not bank:
         raise ValueError("bank.csv không có dòng nào nên không biết sao kê có đến ngày nào")
+    refs, seen = carried.refs, carried.seen
+    known = {"orders": (orders, refs), "settlement": (settlement, seen), "bank": (bank, seen)}
+    for name, (rows, old) in known.items():
+        if rows and all(row.key in old for row in rows):
+            raise ValueError(f"{name}.csv chỉ có dòng của kỳ trước, có lẽ chưa thay file")
+    # File xuất chồng vài ngày với kỳ trước thì bỏ dòng đã tính, kẻo thành khách trả hai lần.
+    count = len(settlement) + len(bank)
+    settlement, bank = ([row for row in rows if row.key not in seen] for rows in (settlement, bank))
+    if count := count - len(settlement) - len(bank):
+        print(f"Bỏ {count} dòng đã tính ở kỳ trước", file=sys.stderr)
     cutoff = max(line.booked for line in bank)
     result = reconcile(orders, settlement, bank, cutoff, carried)
     return Book(result, data / f"names-{model}.jsonl")
@@ -73,9 +80,10 @@ def build_desk(ledger: Ledger) -> MCPServer:
     @server.tool()
     def summarize() -> dict[str, Any]:
         """Vì sao tổng đơn hàng khác tổng sao kê. Mỗi dòng gồm tên khoản, số mục, số tiền. orders là
-        đơn ghi đã thanh toán, carried là kỳ trước chuyển sang, fees là phí theo hợp đồng,
-        charges là phí khác cổng trừ vào lô tiền, came và went là tiền vào và tiền ra không ghi đúng
-        mã, còn lại là các loại lệch. Mục chưa duyệt thì tính theo đề xuất."""
+        đơn ghi đã thanh toán, carried là kỳ trước chuyển sang, past là khoản kỳ này còn phải thu
+        (dương) hoặc phải trả lại khách (âm) của đơn kỳ trước, fees là phí theo hợp đồng, charges là
+        phí khác cổng trừ vào lô tiền, came và went là tiền vào và tiền ra không ghi đúng mã, còn
+        lại là các loại lệch. Mục chưa duyệt thì tính theo đề xuất."""
         return summary.report(ledger.split()[0])
 
     @server.tool()
@@ -100,7 +108,8 @@ def build_desk(ledger: Ledger) -> MCPServer:
 
     @server.tool()
     def get_case(ref: str) -> dict[str, Any]:
-        """Số liệu của một đơn hoặc một lô tiền bị lệch, và những khoản tiền có thể là của nó."""
+        """Số liệu của một đơn hoặc một lô tiền bị lệch, và những khoản tiền có thể là của nó.
+        Đơn của kỳ trước thì order có thêm received: tiền đã thu đến hết kỳ trước."""
         if ref not in book.cases:
             raise ToolError(f"{ref} không phải đơn hay lô đang bị lệch")
         facts = book.facts(ref)

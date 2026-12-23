@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from functools import cached_property
 
-from .models import TRANSFER, BankLine, Carried, Order, Settlement, bank_name
+from .models import TRANSFER, BankLine, Carried, Order, PastOrder, Settlement, bank_name
 
 RUN = re.compile(r"[\w/-]+")  # mã có thể có gạch nối, như "DH-001" hay "HD/11/001"
 LONG = 8  # mã ngắn hơn thì sai một ký tự là thành mã khác, không được đoán
@@ -37,11 +37,26 @@ class Case:
         return self.order is not None and self.order.channel == TRANSFER
 
     @property
-    def paid(self) -> list[int]:
-        """Các lần khách trả tiền, theo cổng hoặc theo ngân hàng."""
+    def past(self) -> bool:
+        """Đơn đã xét ở kỳ trước."""
+        return isinstance(self.order, PastOrder)
+
+    @property
+    def received(self) -> int:
+        """Tiền đã thu ở các kỳ trước."""
+        return self.order.received if self.past else 0
+
+    @property
+    def paid_now(self) -> list[int]:
+        """Các lần khách trả tiền trong kỳ này, theo cổng hoặc theo ngân hàng."""
         if self.by_transfer:
             return [b.amount for b in self.bank if b.amount > 0]
         return [s.gross for s in self.settlement if s.type == "payment"]
+
+    @property
+    def paid(self) -> list[int]:
+        """Mọi lần khách trả tiền, các kỳ trước tính là một lần."""
+        return [self.received, *self.paid_now] if self.received else self.paid_now
 
     @property
     def refunded(self) -> list[int]:
@@ -52,8 +67,17 @@ class Case:
     @property
     def unpaid(self) -> bool:
         """Đơn ghi khách đã chuyển khoản mà không dòng sao kê nào mang mã đơn."""
-        waiting = self.by_transfer and self.order.status == "paid"
-        return waiting and not (self.bank or self.settlement or self.shared)
+        return self.by_transfer and self.untouched
+
+    @property
+    def unsettled(self) -> bool:
+        """Đơn ghi khách đã trả qua cổng mà file quyết toán không có giao dịch nào của đơn."""
+        return not self.by_transfer and self.untouched
+
+    @property
+    def untouched(self) -> bool:
+        paid = self.order is not None and self.order.status == "paid" and not self.past
+        return paid and not (self.bank or self.settlement or self.shared)
 
 
 @dataclass
@@ -61,10 +85,24 @@ class Result:
     matched: list[Case]
     cases: list[Case]  # cần xem xét
     unlinked: list[BankLine]  # dòng sao kê không ghi mã đơn hay mã lô nào
-    total: int  # tổng mọi dòng sao kê
+    bank: list[BankLine]  # cả sao kê
     cutoff: date  # sao kê có đến hết ngày này
     carried: Carried
     known: dict[str, Case]  # mọi đơn và lô tiền, theo mã đã viết liền
+
+    @cached_property
+    def total(self) -> int:
+        return sum(line.amount for line in self.bank)
+
+    @cached_property
+    def paid_until(self) -> dict[str, date]:
+        """Ngày của giao dịch cuối cùng mà file quyết toán của từng cổng có."""
+        rows = (s for case in self.known.values() if case.is_batch for s in case.settlement)
+        last: dict[str, date] = {}
+        for row in rows:
+            if row.type == "payment":
+                last[row.channel] = max(row.paid, last.get(row.channel, row.paid))
+        return last
 
     @cached_property
     def by_id(self) -> dict[str, BankLine]:
@@ -219,6 +257,7 @@ def reconcile(
     cutoff: date,
     carried: Carried,
 ) -> Result:
+    orders, carried = carried.refresh(orders)
     known: dict[str, Case] = {}
 
     def case_of(ref: str, is_batch: bool) -> Case:
@@ -228,7 +267,7 @@ def reconcile(
             raise ValueError(f"{ref} vừa là mã đơn vừa là mã lô tiền")
         return known[code]
 
-    for order in (*orders, *carried.orders):
+    for order in (*orders, *carried.orders, *carried.past):
         case = case_of(order.ref, False)
         if case.order:
             raise ValueError(f"có hai đơn cùng mã {order.ref}")
@@ -258,6 +297,7 @@ def reconcile(
 
     split = defaultdict(list)
     for case in known.values():
-        split[is_clean(case)].append(case)
-    total = sum(line.amount for line in bank)
-    return Result(split[True], split[False], unlinked, total, cutoff, carried, known)
+        # Đơn cũ chỉ hiện lại khi kỳ này có tiền vào ra, hoặc khi còn nợ khách.
+        if not case.past or case.settlement or case.bank or case.shared or case.order.owed:
+            split[is_clean(case)].append(case)
+    return Result(split[True], split[False], unlinked, bank, cutoff, carried, known)

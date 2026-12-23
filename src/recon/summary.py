@@ -21,6 +21,15 @@ def agreed_fees(case: Case) -> int:
     return sum(s.agreed for s in case.settlement)
 
 
+def still_due(case: Case) -> int:
+    """Tiền kỳ này phải thu của đơn. Âm là phải trả lại khách, như đơn đã hủy mà chưa hoàn."""
+    if case.order is None:
+        return 0
+    if case.past and not case.paid_now:
+        return -case.order.owed  # phần khách còn thiếu đã nằm trong bảng của kỳ trước
+    return case.order.due - case.received
+
+
 def gaps(case: Case, label: str, linked: int = 0) -> dict[str, int]:
     """Tiền về nhiều hơn (dương) hay ít hơn (âm) số phải có, tách theo từng lỗi của case.
 
@@ -30,7 +39,7 @@ def gaps(case: Case, label: str, linked: int = 0) -> dict[str, int]:
     if case.is_batch:
         return dict.fromkeys(kinds, 0) | {kinds[0]: came - sum(s.net for s in case.settlement)}
     net, fees = sum(s.net for s in case.settlement), agreed_fees(case)
-    due = case.order.amount if case.order and case.order.status == "paid" else 0
+    due = still_due(case)
     known = {
         FEE_MISMATCH: fees - sum(s.fee for s in case.settlement),
         REFUND_UNRECORDED: -sum(case.refunded),
@@ -47,13 +56,14 @@ class Summary:
     def __init__(self, book: Book):
         self.book = book
         cases = (*book.result.matched, *book.result.cases)
-        orders = (c.order for c in cases if c.order and not c.carried)
+        orders = (c.order for c in cases if c.order and not c.carried and not c.past)
         paid = [order.amount for order in orders if order.status == "paid"]
         self.orders, self.due = len(paid), sum(paid)
         self.fees = sum(agreed_fees(c) for c in cases if not c.is_batch)
         rows = (s for c in cases if c.is_batch for s in c.settlement if s.type == "fee")
-        old = {s.txn_id for s in book.result.carried.settlement}
-        self.charges = [s.net for s in rows if s.txn_id not in old]
+        old = {s.key for s in book.result.carried.settlement}
+        self.charges = [s.net for s in rows if s.key not in old]
+        self.past = [due for c in cases if c.past and (due := still_due(c))]
         self.proposed = {p.ref: p for p in book.proposals()}
         # Dòng sao kê không gắn được với riêng đơn nào hay lô nào.
         shared = {b.line_id: b for c in book.result.cases for b in c.shared}
@@ -83,6 +93,7 @@ class Summary:
         rows = [
             ("orders", self.orders, self.due),
             *([("carried", carried, old.amount)] if carried else []),
+            *([("past", len(self.past), sum(self.past))] if self.past else []),
             ("fees", 0, -self.fees),
             *([("charges", len(self.charges), sum(self.charges))] if self.charges else []),
             *((kind, count[kind], amount[kind]) for kind in (*KINDS, UNKNOWN, OK) if count[kind]),

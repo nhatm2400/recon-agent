@@ -323,7 +323,7 @@ class Book:
         if self.waits(ref):
             lines = (b.line_id for b in self.result.possible(case))
             found += [(self.linking(ref, line_id), line_id) for line_id in lines]
-            found.append((absent(case, self.result.cutoff), ""))
+            found.append((absent(case, self.result), ""))
         elif not found:
             found = [(kind, "") for kind in KINDS if kind != WRONG_REF]
         return [*dict.fromkeys(found), (OK, "")]
@@ -404,11 +404,12 @@ class Book:
             return UNKNOWN, "", f"{', '.join(similar)} {which}."
         found = "; ".join(map(self.quote, lines))
         reason = f"Tiền đúng ngày, đúng số đều của người khác: {found}."
-        return absent(case, self.result.cutoff), "", reason
+        return absent(case, self.result), "", reason
 
     def explain(self, case: Case, kind: str, rule: Prediction) -> str:
         """Lý do của luật cho từng lỗi, viết cho người duyệt."""
         order, paid, back = case.order, sum(case.paid), sum(case.refunded)
+        until = f"đến {self.result.cutoff:%d/%m} chưa thấy"
         if kind == WRONG_REF:
             line = self.result.by_id[rule.bank_id]
             if case.is_batch:
@@ -420,7 +421,8 @@ class Book:
             if rule.bank_id:
                 paid = self.result.by_id[rule.bank_id].amount
             gap = f"{'thiếu' if paid < order.amount else 'thừa'} {money(abs(paid - order.amount))}"
-            return f"Khách trả {money(paid)}, đơn hàng là {money(order.amount)}, {gap}."
+            quiet = f", {until} trả lại" if case.past and not (back or case.paid_now) else ""
+            return f"Khách trả {money(paid)}, đơn hàng là {money(order.amount)}, {gap}{quiet}."
         if kind == FEE_MISMATCH:
             wrong = wrong_fees(case)[0]
             return f"Cổng thu phí {money(wrong.fee)}, theo hợp đồng là {money(wrong.agreed)}."
@@ -428,10 +430,11 @@ class Book:
             extra = money(paid - back - order.amount)
             return f"Khách trả {len(case.paid)} lần cho cùng một đơn, đang thừa {extra}."
         if kind == REFUND_UNRECORDED:
-            return f"Đã hoàn {money(back)} cho khách, đơn vẫn ghi đã thanh toán."
+            when = "đến hết kỳ trước đơn vẫn" if case.past else "đơn vẫn"
+            return f"Đã hoàn {money(back)} cho khách, {when} ghi đã thanh toán."
         if kind == REFUND_MISSING:
             if not back:
-                return "Đơn ghi đã hoàn tiền nhưng chưa thấy khoản hoàn nào."
+                return f"Đơn ghi đã hoàn tiền nhưng {until} khoản hoàn nào."
             return f"Đơn ghi đã hoàn tiền nhưng mới hoàn {money(back)} trên {money(paid)}."
         return self.explain_batch(case, kind) if case.is_batch else self.explain_absence(case, kind)
 
@@ -439,6 +442,13 @@ class Book:
         order = case.order
         if order is None:
             return "Cổng có giao dịch nhưng không có đơn hàng."
+        if case.refunded:
+            return f"Đã hoàn {money(sum(case.refunded))} nhưng không thấy khoản khách trả nào."
+        if order.status == "refunded":
+            return "Đơn ghi đã hoàn tiền nhưng không thấy khoản khách trả hay khoản hoàn nào."
+        if not case.by_transfer and kind == TIMING:
+            last = self.result.paid_until[order.channel]
+            return f"File quyết toán mới có giao dịch đến {last:%d/%m}, đơn này có thể ở file sau."
         if not case.by_transfer:
             return "Đơn ghi đã thanh toán nhưng cổng không có giao dịch."
         first, last = order.pay_days[0], order.pay_days[-1]

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 
-from .models import TRANSFER, BankLine, Order, Settlement, write_csv
+from .models import NTH, TRANSFER, BankLine, Order, Settlement, write_csv
 
 warnings.filterwarnings("ignore", module="openpyxl")  # như file thiếu kiểu chữ mặc định
 # Với mỗi loại file: các trường phải có, các trường có thể bỏ, và trường ngày.
@@ -238,12 +238,15 @@ class Importer:
             check_balance(file, balances)
         return found
 
-    def unique(self, ref: str, row: tuple) -> str:
-        """Vài dòng có thể chung một mã, như khoản tiền và phí của nó, nên thêm số thứ tự."""
-        if row in self.seen[ref]:
-            raise ValueError(f"giống hệt một dòng {ref} đã đọc")
-        self.seen[ref].append(row)
-        return ref if len(self.seen[ref]) == 1 else f"{ref}-{len(self.seen[ref])}"
+    def unique(self, code: str, row: tuple | None = None) -> str:
+        """Vài dòng có thể chung một mã, như khoản tiền và phí của nó, nên thêm số thứ tự.
+
+        Dòng không có mã thì không có row, khi đó số thứ tự là một phần của mã."""
+        rows = self.seen[code]
+        if row and row in rows:
+            raise ValueError(f"giống hệt một dòng {code} đã đọc")
+        rows.append(row)
+        return code if len(rows) == 1 else f"{code}{NTH if row else '-'}{len(rows)}"
 
     def word(self, text: str, allowed: tuple[str, ...]) -> str:
         """Đổi chữ trong file sang chữ chương trình hiểu, theo phần values."""
@@ -287,8 +290,10 @@ class Importer:
         if type_ == "fee":  # cổng trừ thẳng vào lô tiền, có khi không ghi mã nào
             amounts = (to_money(c.get(name) or "0") for name in ("net", "fee", "gross"))
             fee = abs(next(filter(None, amounts), 0))
-            code = txn_id or f"PHI-{paid:%y%m%d}-{payout:%y%m%d}"
-            code = self.unique(code, (type_, paid, fee) if txn_id else (len(self.seen[code]),))
+            if txn_id:
+                code = self.unique(txn_id, (type_, paid, fee))
+            else:
+                code = self.unique(f"PHI-{paid:%y%m%d}-{payout:%y%m%d}-{fee}")
             ids = code, batch, channel, c["ref"] or code
             return Settlement(*ids, type_, paid, 0, fee, -fee, payout, 0)
         if not txn_id:
@@ -327,7 +332,7 @@ class Importer:
             return BankLine(self.unique(c["line_id"], row), *row)
         # Mã theo nội dung, để lần sau xuất lại file thì vẫn là mã cũ.
         mark = "S" + hashlib.sha256("{} {} {}".format(*row).encode()).hexdigest()[:10].upper()
-        return BankLine(self.unique(mark, (len(self.seen[mark]),)), *row)
+        return BankLine(self.unique(mark), *row)
 
     def save(self, data: Path) -> None:
         data.mkdir(parents=True, exist_ok=True)
