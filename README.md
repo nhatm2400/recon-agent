@@ -279,7 +279,7 @@ Dòng thứ hai cho biết phần code phía sau mô hình không tự gây lỗ
 | 500.000 | 11 đến 14 giây | 626 MB | 24.658 | 236 |
 | 1.000.000 | 24 đến 28 giây | 1,2 GB | 49.197 | 435 |
 
-Phần chậm nhất là gọi mô hình, nên những nội dung giống hệt nhau chỉ được hỏi một lần. Lệnh `import` đọc file xuất của 500.000 đơn mất khoảng 23 giây với CSV. File Excel chậm hơn, mỗi 100.000 dòng thêm khoảng 6 giây.
+Phần chậm nhất là gọi mô hình, nên những nội dung giống hệt nhau chỉ được hỏi một lần. Lệnh `import` đọc file xuất của 500.000 đơn mất khoảng 23 giây với CSV. File Excel chậm hơn, mỗi 100.000 dòng thêm khoảng 6 giây. Từ kỳ thứ hai còn phải đọc các đơn cũ: 500.000 đơn, kèm 1,5 triệu đơn của 90 ngày trước, mất khoảng 37 giây và 1,9 GB.
 
 ### Đường đi tới kết quả này
 
