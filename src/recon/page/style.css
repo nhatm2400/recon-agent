@@ -38,6 +38,7 @@ button.main { background: var(--blue); border-color: var(--blue); color: var(--o
 button:disabled { opacity: .5; cursor: default; }
 :focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 
+#notice { background: var(--amber-bg); padding: 6px 20px; font-size: 14px; }
 header {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
   padding: 10px 20px; border-bottom: 1px solid var(--line);
@@ -145,6 +146,7 @@ th { border: 0; color: var(--soft); font-weight: 600; }
 }
 @media (max-width: 620px) {
   header { padding: 10px 16px; }
+  #notice { padding-inline: 16px; }
   #find { width: 100%; }
   .chain.of2, .chain.of3 { grid-template-columns: minmax(0, 1fr); justify-items: stretch; }
   .link { width: 4px; height: 26px; justify-self: center; }

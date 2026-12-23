@@ -84,6 +84,8 @@ function askName() {
 async function load() {
   const found = await api(`cases?${new URLSearchParams({ group: state.group, q: state.q, take: state.take })}`);
   state.rows = found.rows;
+  $("notice").textContent = found.notice;
+  $("notice").hidden = !found.notice;
   if (found.changed) found.groups = { changed: found.changed, ...found.groups };
   const left = Object.values(found.groups).reduce((a, b) => a + b, 0);
   $("progress").textContent = `Đã duyệt ${count(found.done)} trên ${count(found.done + left)} mục lệch`;

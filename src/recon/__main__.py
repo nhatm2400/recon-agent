@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import json
 import sys
+import tempfile
 from dataclasses import asdict
 from pathlib import Path
 
@@ -14,9 +15,12 @@ from .generate import Generator, from_memos
 from .ledger import Ledger
 from .models import Truth, read_csv
 from .proposals import Book
+from .public import per_visitor
 from .score import is_right, report, score
 from .server import load_book
 from .web import build_app
+
+READINGS = Path(__file__).parents[2] / "eval" / "readings"
 
 
 def run(data: Path, errors: bool = False) -> None:
@@ -79,6 +83,21 @@ def serve(data: Path, reader: str, port: int) -> None:
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 
+def demo(data: Path, port: int, public: bool) -> None:
+    """Mở giao diện trên seed 501, kèm kết quả đọc thật của lần đo chốt nên không cần khóa API."""
+    model = "gemini-3.1-flash-lite"
+    if not (data / "orders.csv").exists():
+        names = (READINGS / model / "501.jsonl").read_bytes()
+        Generator(5000, 501).run().save(data)
+        (data / f"names-{model}.jsonl").write_bytes(names)
+    if not public:
+        return serve(data, model, port)
+    print(f"Đang mở cho mọi người ở cổng {port}, mỗi trình duyệt một sổ riêng")
+    with tempfile.TemporaryDirectory() as folder:
+        app = per_visitor(load_book(data, model), Path(folder))
+        uvicorn.run(app, host="0.0.0.0", port=port, log_level="warning", lifespan="off")
+
+
 def main() -> None:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8")  # PowerShell mặc định không in được tiếng Việt
@@ -94,9 +113,12 @@ def main() -> None:
     check = sub.add_parser("verify", help="kiểm nhật ký duyệt có bị sửa không")
     web = sub.add_parser("web", help="mở giao diện duyệt trên máy")
     web.add_argument("--reader", default="", help="dùng kết quả đọc của mô hình nào")
-    web.add_argument("--port", type=int, default=8000)
-    for p in (gen, score_, agent, check, web):
-        p.add_argument("--data", type=Path, default=Path("data"))
+    show = sub.add_parser("demo", help="mở giao diện trên dữ liệu mẫu, không cần khóa")
+    show.add_argument("--public", action="store_true", help="mở cho mọi người, mỗi người một sổ")
+    for p in (web, show):
+        p.add_argument("--port", type=int, default=8000)
+    for p in (gen, score_, agent, check, web, show):
+        p.add_argument("--data", type=Path, default=Path("data-demo" if p is show else "data"))
     args = parser.parse_args()
 
     try:
@@ -112,6 +134,8 @@ def main() -> None:
             verify(args.data)
         elif args.command == "web":
             serve(args.data, args.reader, args.port)
+        elif args.command == "demo":
+            demo(args.data, args.port, args.public)
         else:
             run_agent(args.data)
     except LLMError as e:

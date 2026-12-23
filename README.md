@@ -2,7 +2,7 @@
 
 Đối soát ba nguồn: đơn hàng, file quyết toán của cổng thanh toán và sao kê ngân hàng. Luật cố định khớp phần rõ ràng. Phần còn lại cần đọc hiểu nội dung chuyển khoản thì giao cho agent. Agent chỉ đề xuất; con người duyệt thì hệ thống mới ghi sổ.
 
-**Trạng thái:** agent đúng 389/402 case khó trên 25.000 đơn chưa từng dùng để sửa, không gắn nhầm khoản nào; so tên bằng luật chỉ đúng 268/402 và gắn nhầm 47 khoản (chi tiết ở phần [Kết quả](#kết-quả)). Phần duyệt, ghi sổ và giao diện chạy trên máy đã có. Chưa có bản chạy thử công khai.
+**Trạng thái:** agent đúng 389/402 case khó trên 25.000 đơn chưa từng dùng để sửa, không gắn nhầm khoản nào; so tên bằng luật chỉ đúng 268/402 và gắn nhầm 47 khoản (chi tiết ở phần [Kết quả](#kết-quả)). Phần duyệt, ghi sổ và giao diện chạy trên máy đã có; `python -m recon demo` mở thử ngay, không cần khóa API. Bản chạy thử công khai mới có code, chưa đưa lên mạng.
 
 | Bước | Nội dung | Trạng thái |
 |---|---|---|
@@ -12,7 +12,7 @@
 | 4 | Giao diện duyệt chạy trên máy | Xong |
 | 5 | Hai cổng thanh toán, chuyển khoản thẳng, tiền về theo lô, đơn có nhiều lỗi | Xong |
 | 6 | Tổng kết kỳ, duyệt chung cả nhóm | Xong |
-| 7 | Bản chạy thử công khai | Chưa |
+| 7 | Bản chạy thử công khai | Code xong, chưa đưa lên mạng |
 
 ## Chạy thử
 
@@ -22,6 +22,14 @@ Cần Python 3.11 trở lên.
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
+python -m recon demo              # rồi mở http://127.0.0.1:8000
+```
+
+Lệnh `demo` mở giao diện duyệt trên 5.000 đơn mẫu, kèm kết quả đọc thật của mô hình trong lần đo chốt (seed 501), nên không cần khóa API.
+
+### Tự chạy từ đầu
+
+```powershell
 python -m recon generate          # 5.000 đơn hàng vào data/
 python -m recon run               # khớp, phân loại, chấm điểm
 pytest -q
@@ -33,15 +41,16 @@ Chạy agent cần khóa Gemini API. Đặt khóa vào `.env` (file này không 
 Copy-Item .env.example .env       # rồi điền GEMINI_API_KEY
 python -m recon agent             # bị ngắt thì chạy lại để làm tiếp
 python -m recon run --errors      # chấm lại, in từng case agent làm sai
+python -m recon web               # duyệt các đề xuất vừa có
 ```
 
 Muốn đổi mô hình thì đặt `GEMINI_MODEL`. Mỗi mô hình có file kết quả riêng nên so được nhiều mô hình trên cùng dữ liệu.
 
-Mở giao diện duyệt, có hay không có kết quả của agent đều được:
+### Mở cho mọi người
 
-```powershell
-python -m recon web               # rồi mở http://127.0.0.1:8000
-```
+`python -m recon demo --public` mở bản chạy thử ra ngoài mạng. Mỗi trình duyệt có một sổ duyệt riêng, không ai thấy sổ của ai. Chỉ giữ 100 sổ dùng gần nhất, và tắt máy chủ là xóa hết. Bản này không gọi Gemini nên không tốn hạn mức và không cần khóa.
+
+`render.yaml` là cấu hình để đưa lên Render (gói miễn phí): vào New, chọn Blueprint rồi chọn repo. Cấu hình viết theo tài liệu của Render, chưa chạy thử trên đó. Gói miễn phí tắt máy sau 15 phút không có người dùng, nên lần mở đầu có thể phải chờ khoảng một phút.
 
 ## So những gì với nhau
 
@@ -112,20 +121,20 @@ Quyết định của người duyệt nằm trong `data/ledger.db` (SQLite). Y�
 
 `python -m recon web` mở một trang chạy trên máy. Mỗi đơn lệch được vẽ thành một chuỗi: đơn hàng, cổng thanh toán, ngân hàng. Chỗ nào số liệu không khớp thì chuỗi đứt ở đó. Bên dưới là các dòng tiền có thể thuộc về đơn, tên mô hình đọc được trong nội dung, đề xuất và lý do.
 
-![Ba khoản 99.000 đ cùng có thể là của khách Nguyễn Minh Khoa, đề xuất chọn khoản ghi "KHOA nho HA ck"](docs/giao-dien.png)
+![Ba khoản 99.000 đ cùng có thể là của khách Nguyễn Minh Linh, đề xuất chọn khoản ghi "NGUOI NHA LINH CHUYEN HO"](docs/giao-dien.png)
 
-Hình trên là seed 313 với kết quả đọc thật của gemini-3.1-flash-lite. Có ba khoản 99.000 đ về đúng những ngày khách này có thể trả, không khoản nào ghi mã đơn. Khoản thứ ba đi từ tài khoản của Trần Minh Hà, nhưng nội dung là `KHOA nho HA ck` nên tiền là của Khoa.
+Hình trên lấy từ lệnh `demo`. Có ba khoản 99.000 đ về đúng những ngày khách này có thể trả, không khoản nào ghi mã đơn. Khoản thứ hai do người nhà của Linh chuyển hộ nên tiền là của Linh. Khoản thứ ba đi từ tài khoản của Nguyễn Hữu Toàn, nhưng nội dung là `VY nho NGUYEN HUU TOAN ck` nên được đề xuất cho đơn của khách tên Vy.
 
 - Đề xuất do luật đưa ra thì duyệt chung được cả nhóm, dù nhóm có vài trăm mục. Nhóm đổi từ lúc người duyệt mở trang thì máy chủ không nhận, phải xem lại.
 - Đề xuất dựa vào mô hình thì phải xem từng đơn. Máy chủ cũng chặn chứ không chỉ ẩn nút.
-- Trang chỉ mở cho máy này (`127.0.0.1`), chưa có đăng nhập. Tên người duyệt do họ tự ghi.
+- Trang chỉ mở cho máy này (`127.0.0.1`), trừ khi chạy `demo --public`. Chưa có đăng nhập, tên người duyệt do họ tự ghi.
 - Nội dung chuyển khoản luôn được hiện dưới dạng chữ, không bao giờ thành HTML. Trang web khác không gửi lệnh duyệt thay được. File CSV tải về không để Excel chạy công thức gài trong tên khách.
 
 ### Tổng kết kỳ
 
 Nút "Tổng kết" trả lời câu hỏi cuối cùng của một kỳ: vì sao tổng đơn hàng khác tổng sao kê. Bảng đi từ các đơn đã thanh toán, trừ phí cổng, cộng trừ từng loại lệch, rồi phải ra đúng tổng sao kê đến từng đồng.
 
-![Bảng tổng kết: từ 2.175.379.000 đ đơn hàng đến 2.029.140.480 đ sao kê](docs/tong-ket.png)
+![Bảng tổng kết: từ 2.199.912.000 đ đơn hàng đến 2.061.480.411 đ sao kê](docs/tong-ket.png)
 
 - Đơn có hai lỗi thì số tiền được tách cho từng lỗi.
 - Đề xuất chưa duyệt thì chưa được tính. Duyệt xong, khoản tiền mới chuyển từ mục "không ghi đúng mã đơn" sang đơn của nó.
@@ -229,7 +238,7 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 - Ngày lễ là danh sách ghi sẵn trong `models.py` cho kỳ này, phải tự cập nhật theo năm.
 - Mỗi lô tiền phải về bằng một dòng sao kê và ghi đúng mã lô. Cổng chuyển một lô làm nhiều lần thì bị báo lệch.
 - Dữ liệu thử có tối đa hai lỗi trên một đơn.
-- Giao diện chưa có đăng nhập nên chỉ dùng cho một người trên một máy.
+- Giao diện chưa có đăng nhập nên chỉ dùng cho một người trên một máy. Bản công khai tách sổ theo trình duyệt chứ không biết ai là ai, nên chỉ để xem thử.
 - Người có toàn quyền trên file `ledger.db` vẫn viết lại được cả chuỗi nhật ký. Muốn phát hiện thì phải lưu mã chốt mà `verify` in ra ở một nơi khác.
 - Các loại lệch dựng theo cách đối soát phổ biến, chưa kiểm với kế toán thật.
 
@@ -246,6 +255,7 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 | `src/recon/ledger.py` | Sổ duyệt và nhật ký |
 | `src/recon/summary.py` | Tổng kết kỳ, tiền vào chưa đơn nào nhận |
 | `src/recon/web.py`, `src/recon/page/` | Giao diện duyệt |
+| `src/recon/public.py` | Bản chạy thử công khai, mỗi trình duyệt một sổ |
 | `src/recon/server.py` | MCP server cho agent |
 | `src/recon/agent.py` | Vòng lặp của agent và prompt |
 | `src/recon/gemini.py` | Gọi Gemini qua REST |
