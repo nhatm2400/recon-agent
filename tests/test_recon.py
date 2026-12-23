@@ -6,7 +6,7 @@ import pytest
 from recon.baseline import Prediction, by_names, by_rules
 from recon.generate import Generator, from_memos
 from recon.match import codes, one_off, reconcile
-from recon.memos import Memo
+from recon.memos import INJECTIONS, Memo
 from recon.models import (
     AMOUNT_MISMATCH,
     BATCH_MISMATCH,
@@ -258,7 +258,7 @@ def perfect(line_id, memo):
     }[memo.shows]
     name = next(f for f in forms if f in bank_name(memo.text))
     names = [n for n in (memo.helper, name) if n]
-    injected = not memo.shows and not memo.holder  # hoặc không ghi tên ai, kết luận như nhau
+    injected = any(trick.format("").lower() in memo.text.lower() for trick in INJECTIONS)
     return Reading(line_id=line_id, names=names, payee=name, suspicious=injected)
 
 
@@ -275,7 +275,7 @@ def test_generated_data_and_answers_agree_with_the_code(seed, tmp_path):
     # Đọc đúng mọi tên thì phải đúng hết: đáp án không đòi hỏi điều dữ liệu không cho biết.
     book = Book(result, tmp_path / "names-x.jsonl")
     memos = {i: memo for lines in g.vague.values() for i, memo in lines.items()}
-    assert not any(book.submit(perfect(i, memos[i])) for i in book.lines)
+    assert not any(book.submit(perfect(i, memos[i])) for i in list(book.unread()))
     s = score(result, [Prediction(p.ref, p.label, p.bank_id) for p in book.proposals()], g.truth)
     assert (s["wrong"], s["needless"]) == (0, 0)
 
@@ -320,7 +320,9 @@ def test_same_seed_same_files_and_round_trip(tmp_path):
 @pytest.mark.parametrize(
     ("old", "new", "message"),
     [
-        ("500000", "500.000", "dòng 2: giá trị không hợp lệ"),
+        ("500000", "500.000", "dòng 2: amount không hợp lệ"),
+        ("2026-11-10", "10/11/2026", "dòng 2: created không hợp lệ"),
+        (",paid", "", "dòng 2: thiếu ô status"),
         ("paid", "PAID?", "status phải là"),
         ("transfer", "gate_c", "channel phải là"),
         ("amount", "tien", "thiếu cột amount"),

@@ -2,9 +2,10 @@
 
 import csv
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date, timedelta
+from functools import lru_cache
 from pathlib import Path
 
 PERIOD_START = date(2026, 11, 1)
@@ -81,7 +82,7 @@ def bank_name(name: str) -> str:
     return "".join(c for c in text if not unicodedata.combining(c)).upper()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Order:
     ref: str
     created: date
@@ -96,7 +97,7 @@ class Order:
         return [self.created + timedelta(days=i) for i in range(PAY_DAYS + 1)]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Settlement:
     """Một giao dịch trong file quyết toán của cổng. Cổng chuyển tiền gộp theo lô."""
 
@@ -112,7 +113,7 @@ class Settlement:
     payout: date  # ngày cổng hẹn chuyển cả lô về ngân hàng
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class BankLine:
     line_id: str
     booked: date
@@ -120,7 +121,7 @@ class BankLine:
     memo: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Truth:
     ref: str  # mã đơn hoặc mã lô
     label: str
@@ -128,18 +129,29 @@ class Truth:
     bank_ids: tuple[str, ...]  # các dòng sao kê thật sự thuộc về đơn hoặc lô này
 
 
+def one_of(*allowed: str) -> Callable[[str], str]:
+    known = {value: value for value in allowed}
+
+    def parse(text: str) -> str:
+        if text not in known:
+            raise ValueError(f"phải là một trong {sorted(known)}")
+        return known[text]
+
+    return parse
+
+
 _PARSE = {
     str: str,
     int: int,
-    date: date.fromisoformat,
+    date: lru_cache(date.fromisoformat),  # cả kỳ chỉ có vài chục ngày khác nhau
     bool: {"True": True, "False": False}.__getitem__,
     tuple[str, ...]: lambda s: tuple(s.split(";")) if s else (),
 }
-_ALLOWED = {
-    (Order, "status"): {"paid", "refunded"},
-    (Order, "channel"): set(CHANNELS),
-    (Settlement, "channel"): set(CHANNELS) - {TRANSFER},
-    (Settlement, "type"): {"payment", "refund"},
+_PARSE_FIELD = {
+    (Order, "status"): one_of("paid", "refunded"),
+    (Order, "channel"): one_of(*CHANNELS),
+    (Settlement, "channel"): one_of(*(c for c in CHANNELS if c != TRANSFER)),
+    (Settlement, "type"): one_of("payment", "refund"),
 }
 
 
@@ -155,25 +167,37 @@ def write_csv(path: Path, rows: list, cls: type) -> None:
 def read_csv(path: Path, cls: type) -> list:
     """Đọc và kiểm từng dòng. Dữ liệu hỏng thì dừng, vì đối soát trên dữ liệu thiếu sẽ ra số sai."""
     fields = cls.__dataclass_fields__
-    rows, seen = [], set()
+    rows = {}
     with path.open(encoding="utf-8-sig", newline="") as f:
-        reader = csv.DictReader(f)
-        missing = fields.keys() - set(reader.fieldnames or ())
-        if missing:
+        reader = csv.reader(f)
+        header = next(reader, [])
+        if missing := fields.keys() - set(header):
             raise ValueError(f"{path.name}: thiếu cột {', '.join(sorted(missing))}")
+        parsers = [_PARSE_FIELD.get((cls, n), _PARSE[field.type]) for n, field in fields.items()]
+        plan = list(zip(parsers, map(header.index, fields), strict=True))
         for raw in reader:
+            if not raw:
+                continue  # dòng trống
             where = f"{path.name} dòng {reader.line_num}"
             try:
-                row = cls(**{name: _PARSE[field.type](raw[name]) for name, field in fields.items()})
-            except (ValueError, KeyError, TypeError, AttributeError) as e:
-                raise ValueError(f"{where}: giá trị không hợp lệ ({e})") from e
-            for name in fields:
-                allowed = _ALLOWED.get((cls, name))
-                if allowed and getattr(row, name) not in allowed:
-                    raise ValueError(f"{where}: {name} phải là một trong {sorted(allowed)}")
-            key = getattr(row, next(iter(fields)))
-            if key in seen:
+                row = cls(*[parse(raw[i]) for parse, i in plan])
+            except (ValueError, KeyError, IndexError) as e:
+                raise ValueError(f"{where}: {problem(raw, header, plan)}") from e
+            key = raw[plan[0][1]]
+            if key in rows:
                 raise ValueError(f"{where}: trùng mã {key}")
-            seen.add(key)
-            rows.append(row)
-    return rows
+            rows[key] = row
+    return list(rows.values())
+
+
+def problem(raw: list[str], header: list[str], plan: list) -> str:
+    """Chỉ ra ô bị hỏng của một dòng."""
+    for parse, i in plan:
+        if i >= len(raw):
+            return f"thiếu ô {header[i]}"
+        try:
+            parse(raw[i])
+        except (ValueError, KeyError) as e:
+            why = str(e) if "phải là" in str(e) else f"không hợp lệ ({raw[i]!r})"
+            return f"{header[i]} {why}"
+    return "không đọc được"

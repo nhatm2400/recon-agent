@@ -162,6 +162,18 @@ Trên dữ liệu nhiều kênh, 300 bộ (seed 200 đến 499, 1,5 triệu đơ
 | Luật và so tên, không dùng mô hình | 14.717/22.495 (65,4%) | 2.799 |
 | Nếu mọi tên đều được đọc đúng | 22.495/22.495 | 0 |
 
+### Khi số đơn tăng
+
+`python -m recon generate --n 500000 --data data-lon` sinh một kỳ lớn. Thời gian đọc ba file, khớp, phân loại và ra đề xuất (một luồng, Python 3.13, máy ảo 2,1 GHz):
+
+| Số đơn | Thời gian | Bộ nhớ | Case lệch | Lô 20 dòng cần mô hình đọc |
+|---|---|---|---|---|
+| 50.000 | khoảng 1 giây | 121 MB | 2.493 | 27 |
+| 500.000 | 10 đến 14 giây | 582 MB | 24.666 | 230 |
+| 1.000.000 | 21 đến 28 giây | 1,1 GB | 49.258 | 430 |
+
+Phần chậm nhất là gọi mô hình, nên những nội dung giống hệt nhau chỉ được hỏi một lần.
+
 ### Đường đi tới kết quả này
 
 Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (chỉ có 4 cách viết), mô hình là gemini-3.5-flash-lite:

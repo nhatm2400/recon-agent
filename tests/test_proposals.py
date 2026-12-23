@@ -256,6 +256,15 @@ def test_lines_linked_by_the_rules_are_not_read_again(tmp_path):
     )
 
 
+def test_the_same_words_are_read_only_once(tmp_path):
+    book = make_book(tmp_path, "C VY CK", "C VY CK", "C AN CK")
+    assert list(book.unread()) == ["FT0", "FT2"]
+    read(book, "FT0", "VY")
+    again = make_book(tmp_path, "C VY CK", "C VY CK", "C AN CK")
+    for b in (book, again):
+        assert (b.readings["FT1"].payee, list(b.unread())) == ("VY", ["FT2"])
+
+
 def test_names_are_remembered_and_belong_to_one_data_set(tmp_path):
     book = make_book(tmp_path, "C AN CK", "HOANG T. AN")
     assert not read(book, "FT0", "an") and read(book, "FT1", "AN")
