@@ -69,6 +69,7 @@ def chain(before: str, row: Iterable) -> str:
 class Ledger:
     def __init__(self, book: Book, path: Path):
         self.book, self.path = book, path
+        self.digests: dict[str, str] = {}  # số liệu của một kỳ không đổi khi chương trình đang chạy
         with self.connect() as db:
             db.executescript(SCHEMA)
 
@@ -90,10 +91,18 @@ class Ledger:
 
     def digest(self, ref: str) -> str:
         """Dấu của mọi dòng số liệu liên quan, không phụ thuộc thứ tự dòng trong file."""
-        case = self.book.cases[ref]
-        rows = [case.order, *case.settlement, *case.bank, *case.shared]
-        rows += self.book.result.near(case)
-        return hashlib.sha256("\n".join(sorted(map(repr, rows))).encode()).hexdigest()
+        if ref not in self.digests:
+            case = self.book.cases[ref]
+            rows = [case.order, *case.settlement, *case.bank, *case.shared]
+            rows += self.book.result.near(case)
+            text = "\n".join(sorted(map(repr, rows)))
+            self.digests[ref] = hashlib.sha256(text.encode()).hexdigest()
+        return self.digests[ref]
+
+    def stale(self, decision: Decision) -> bool:
+        """Số liệu gốc đã đổi từ lúc duyệt, ví dụ file dữ liệu được xuất lại."""
+        ref = decision.ref
+        return ref not in self.book.cases or self.digest(ref) != decision.digest
 
     def decisions(self) -> dict[str, Decision]:
         with self.connect() as db:
@@ -190,7 +199,5 @@ class Ledger:
         for ref in sorted(replayed.keys() | decisions.keys()):
             if replayed.get(ref) != decisions.get(ref):
                 problems.append(f"{ref}: sổ không khớp với nhật ký.")
-        for ref, decision in decisions.items():
-            if ref not in self.book.cases or self.digest(ref) != decision.digest:
-                problems.append(f"{ref}: số liệu gốc đã đổi sau khi duyệt.")
-        return problems
+        changed = (ref for ref, decision in decisions.items() if self.stale(decision))
+        return problems + [f"{ref}: số liệu gốc đã đổi sau khi duyệt." for ref in changed]

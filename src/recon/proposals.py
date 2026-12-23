@@ -207,10 +207,13 @@ class Book:
         self.readings: dict[str, Reading] = {}
         self.doubted: dict[str, str] = {}  # tên đã hỏi lại một lần vì có vẻ thiếu chữ
         if path.exists():  # đọc lại để chạy tiếp được khi bị ngắt giữa chừng
-            for row in path.read_text(encoding="utf-8").splitlines():
-                reading = Reading.model_validate_json(row)
-                if reading.line_id not in self.lines:
-                    raise ValueError(f"{path} thuộc bộ dữ liệu khác, hãy xóa hoặc đổi tên file này")
+            rows = path.read_text(encoding="utf-8").splitlines()
+            readings = [Reading.model_validate_json(row) for row in rows]
+            # File dữ liệu được xuất lại thì vài dòng có thể đã rõ chủ, không cần đọc nữa.
+            found = [reading for reading in readings if reading.line_id in self.lines]
+            if readings and not found:
+                raise ValueError(f"{path} thuộc bộ dữ liệu khác, hãy xóa hoặc đổi tên file này")
+            for reading in found:
                 self.remember(reading)
         for line_id, (text, _) in self.lines.items():
             if MARKUP.search(text):  # không đưa cho mô hình, để người xem

@@ -57,6 +57,7 @@ class Result:
     matched: list[Case]
     cases: list[Case]  # cần xem xét
     unlinked: list[BankLine]  # dòng sao kê không ghi mã đơn hay mã lô nào
+    total: int  # tổng mọi dòng sao kê
 
     @cached_property
     def by_id(self) -> dict[str, BankLine]:
@@ -167,4 +168,4 @@ def reconcile(orders: list[Order], settlement: list[Settlement], bank: list[Bank
     split = defaultdict(list)
     for case in groups.values():
         split[is_clean(case)].append(case)
-    return Result(split[True], split[False], unlinked)
+    return Result(split[True], split[False], unlinked, sum(line.amount for line in bank))

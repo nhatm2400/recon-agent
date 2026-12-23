@@ -11,7 +11,8 @@
 | 3 | Duyệt, ghi sổ đúng một lần, nhật ký, test gây lỗi | Xong |
 | 4 | Giao diện duyệt chạy trên máy | Xong |
 | 5 | Hai cổng thanh toán, chuyển khoản thẳng, tiền về theo lô, đơn có nhiều lỗi | Xong |
-| 6 | Bản chạy thử công khai | Chưa |
+| 6 | Tổng kết kỳ, duyệt chung cả nhóm | Xong |
+| 7 | Bản chạy thử công khai | Chưa |
 
 ## Chạy thử
 
@@ -100,7 +101,7 @@ Quyết định của người duyệt nằm trong `data/ledger.db` (SQLite). Y�
 - Mỗi đơn có một quyết định, mỗi dòng tiền chỉ gắn cho một đơn. Ràng buộc nằm ở cơ sở dữ liệu nên hai người bấm cùng lúc cũng chỉ một người thắng.
 - Quyết định và nhật ký được ghi trong cùng một giao dịch. Chương trình chết ở bất kỳ câu lệnh nào thì hoặc có đủ cả hai, hoặc không có gì.
 - Bấm lại hay mạng rớt giữa chừng thì gửi lại đúng yêu cầu cũ, kết quả không đổi.
-- Người duyệt gửi kèm dấu băm của số liệu họ đã xem. Số liệu đổi trong lúc đó thì phải xem lại.
+- Người duyệt gửi kèm dấu băm của số liệu họ đã xem. Số liệu đổi trong lúc đó thì phải xem lại. File dữ liệu được xuất lại sau khi duyệt thì quyết định cũ không được tính nữa mà chuyển sang nhóm "Cần duyệt lại".
 - Chọn khác đề xuất thì phải ghi lý do. Code chỉ cho chọn những kết luận hợp với số liệu.
 - Duyệt nhầm thì hủy rồi duyệt lại. Quyết định cũ vẫn còn trong nhật ký.
 - Nhật ký chỉ ghi thêm, mỗi dòng băm nối với dòng trước. `python -m recon verify` dò cả chuỗi, dựng lại sổ từ nhật ký và so với sổ hiện tại.
@@ -111,9 +112,25 @@ Quyết định của người duyệt nằm trong `data/ledger.db` (SQLite). Y�
 
 `python -m recon web` mở một trang chạy trên máy. Mỗi đơn lệch được vẽ thành một chuỗi: đơn hàng, cổng thanh toán, ngân hàng. Chỗ nào số liệu không khớp thì chuỗi đứt ở đó. Bên dưới là các dòng tiền có thể thuộc về đơn, tên mô hình đọc được trong nội dung, đề xuất và lý do.
 
-- Đề xuất do luật đưa ra thì duyệt được cả nhóm. Đề xuất dựa vào mô hình thì phải xem từng đơn, và máy chủ cũng chặn chứ không chỉ ẩn nút.
+![Ba khoản 99.000 đ cùng có thể là của khách Nguyễn Minh Khoa, đề xuất chọn khoản ghi "KHOA nho HA ck"](docs/giao-dien.png)
+
+Hình trên là seed 313 với kết quả đọc thật của gemini-3.1-flash-lite. Có ba khoản 99.000 đ về đúng những ngày khách này có thể trả, không khoản nào ghi mã đơn. Khoản thứ ba đi từ tài khoản của Trần Minh Hà, nhưng nội dung là `KHOA nho HA ck` nên tiền là của Khoa.
+
+- Đề xuất do luật đưa ra thì duyệt chung được cả nhóm, dù nhóm có vài trăm mục. Nhóm đổi từ lúc người duyệt mở trang thì máy chủ không nhận, phải xem lại.
+- Đề xuất dựa vào mô hình thì phải xem từng đơn. Máy chủ cũng chặn chứ không chỉ ẩn nút.
 - Trang chỉ mở cho máy này (`127.0.0.1`), chưa có đăng nhập. Tên người duyệt do họ tự ghi.
 - Nội dung chuyển khoản luôn được hiện dưới dạng chữ, không bao giờ thành HTML. Trang web khác không gửi lệnh duyệt thay được. File CSV tải về không để Excel chạy công thức gài trong tên khách.
+
+### Tổng kết kỳ
+
+Nút "Tổng kết" trả lời câu hỏi cuối cùng của một kỳ: vì sao tổng đơn hàng khác tổng sao kê. Bảng đi từ các đơn đã thanh toán, trừ phí cổng, cộng trừ từng loại lệch, rồi phải ra đúng tổng sao kê đến từng đồng.
+
+![Bảng tổng kết: từ 2.175.379.000 đ đơn hàng đến 2.029.140.480 đ sao kê](docs/tong-ket.png)
+
+- Đơn có hai lỗi thì số tiền được tách cho từng lỗi.
+- Đề xuất chưa duyệt thì chưa được tính. Duyệt xong, khoản tiền mới chuyển từ mục "không ghi đúng mã đơn" sang đơn của nó.
+- Những khoản tiền vào mà chưa đơn nào nhận tải về được thành một danh sách, để hỏi khách hoặc trả lại.
+- Bảng khớp nghĩa là không đồng nào bị bỏ quên hay bị đếm hai lần. Nó không chứng tỏ các kết luận đều đúng. Đã kiểm trên 40 bộ dữ liệu (200.000 đơn), trước và sau khi duyệt ngẫu nhiên.
 
 ## Dữ liệu và cách chấm
 
@@ -227,6 +244,7 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 | `src/recon/baseline.py` | Phân loại case bằng luật; luật so tên để làm đối thủ của agent |
 | `src/recon/proposals.py` | Kiểm tên mô hình chép ra, so tên và ra đề xuất |
 | `src/recon/ledger.py` | Sổ duyệt và nhật ký |
+| `src/recon/summary.py` | Tổng kết kỳ, tiền vào chưa đơn nào nhận |
 | `src/recon/web.py`, `src/recon/page/` | Giao diện duyệt |
 | `src/recon/server.py` | MCP server cho agent |
 | `src/recon/agent.py` | Vòng lặp của agent và prompt |

@@ -1,0 +1,80 @@
+import random
+from dataclasses import replace
+
+import pytest
+from test_ledger import choose, make_ledger
+from test_recon import GATE, ORDER, PAID, PAY, PAYOUT, REF, REFUND
+
+from recon.generate import Generator
+from recon.ledger import Decision
+from recon.match import reconcile
+from recon.proposals import Book
+from recon.summary import Summary, gaps
+
+
+def explained(summary, decisions=None):
+    """Từng dòng của bảng, sau khi đã kiểm là cộng lại đúng bằng tổng sao kê."""
+    report = summary.report(decisions or {})
+    assert report["total"] == report["statement"]
+    return {key: (count, amount) for key, count, amount in report["rows"]}
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_every_dong_is_explained(seed, tmp_path):
+    """Bảng cộng từng case, còn tổng sao kê cộng thẳng từ file: thiếu hay đếm trùng là lệch ngay."""
+    g = Generator(3000, seed).run()
+    book = Book(reconcile(g.orders, g.settlement, g.bank), tmp_path / "names-x.jsonl")
+    summary, rng = Summary(book), random.Random(seed)
+    explained(summary)
+    decisions, used = {}, {""}
+    for ref in book.cases:  # người duyệt chọn gì cũng không được làm mất tiền khỏi bảng
+        label, bank_id = rng.choice(book.options(ref))
+        if rng.random() < 0.6 and (not bank_id or bank_id not in used):
+            used.add(bank_id)
+            decisions[ref] = Decision(ref, label, bank_id)
+    explained(summary, decisions)
+
+
+def book_of(tmp_path, order, settlement=(), bank=()):
+    return Book(reconcile([order], list(settlement), list(bank)), tmp_path / "names-x.jsonl")
+
+
+@pytest.mark.parametrize(
+    ("order", "settlement", "bank", "label", "expected"),
+    [
+        (GATE, [replace(PAY, fee=16_000, net=484_000)], [], "fee_mismatch", -5_000),
+        (GATE, [PAY, replace(PAY, txn_id="GW2")], [], "duplicate", 500_000),
+        (GATE, [PAY, REFUND], [], "refund_unrecorded", -500_000),
+        (GATE, [], [], "missing_record", -500_000),
+        (replace(GATE, status="refunded"), [PAY], [], "refund_missing", 500_000),
+        (ORDER, [], [replace(PAID, amount=480_000)], "amount_mismatch", -20_000),
+    ],
+)
+def test_money_held_by_each_kind(tmp_path, order, settlement, bank, label, expected):
+    book = book_of(tmp_path, order, settlement, bank)
+    assert book.propose(REF).label == label
+    assert gaps(book.cases[REF], label) == {label: expected}
+
+
+def test_two_problems_are_split(tmp_path):
+    book = book_of(tmp_path, GATE, [replace(PAY, fee=16_000, net=484_000), REFUND])
+    found = gaps(book.cases[REF], book.propose(REF).label)
+    assert found == {"fee_mismatch": -5_000, "refund_unrecorded": -500_000}
+
+
+def test_a_short_batch_and_strange_rows_still_add_up(tmp_path):
+    short, odd = replace(PAYOUT, amount=PAYOUT.amount - 5_500), replace(PAY, net=PAY.net - 7)
+    for rows in ([PAY], [odd]):  # cổng ghi số thực nhận không bằng số thu trừ phí
+        explained(Summary(book_of(tmp_path, GATE, rows, [short])))
+
+
+def test_money_moves_to_the_order_only_after_approval(tmp_path):
+    ledger = make_ledger(tmp_path, "C AN CK", "LAI TIEN GUI", names=("AN", ""))
+    summary = Summary(ledger.book)
+    # Dòng thứ hai không ghi tên ai nên đơn vẫn được đề xuất gắn dòng thứ nhất.
+    assert explained(summary)["wrong_ref"] == (1, -500_000)
+    assert explained(summary)["came"] == (2, 1_000_000)
+    assert [b.line_id for b in summary.unclaimed({})] == ["FT1"]
+    ledger.decide([choose(ledger)], "Lan")
+    assert explained(summary, ledger.decisions())["wrong_ref"] == (1, 0)
+    assert explained(summary, ledger.decisions())["came"] == (1, 500_000)

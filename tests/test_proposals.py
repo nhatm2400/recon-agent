@@ -301,6 +301,10 @@ def test_names_are_remembered_and_belong_to_one_data_set(tmp_path):
     assert again.readings["FT0"].payee == "AN"
     assert list(again.unread()) == ["FT1"]
     assert read(again, "FT0", "")  # đã đọc rồi thì không sửa được nữa
+    # Sao kê xuất lại, dòng FT0 nay đã ghi mã đơn khác nên không cần đọc nữa.
+    read(again, "FT1", "HOANG T. AN")
+    later = make_book(tmp_path, f"{OTHER_ORDER.ref} ck", "HOANG T. AN", orders=(ORDER, OTHER_ORDER))
+    assert list(later.readings) == ["FT1"]
     with pytest.raises(ValueError, match="bộ dữ liệu khác"):
         make_book(tmp_path)
 

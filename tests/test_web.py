@@ -5,11 +5,11 @@ import pytest
 from starlette.testclient import TestClient
 from test_ledger import make_ledger
 from test_proposals import OTHER_ORDER
-from test_recon import BATCH, GATE, ORDER, PAY, PAYOUT, REF, REFUND
+from test_recon import BATCH, GATE, ORDER, PAID, PAY, PAYOUT, REF, REFUND
 
 from recon.ledger import Ledger
 from recon.match import reconcile
-from recon.models import ACTIONS, MISSING_RECORD, WRONG_REF
+from recon.models import ACTIONS, FEE_MISMATCH, MISSING_RECORD, WRONG_REF
 from recon.proposals import Book
 from recon.web import PAGE, build_app
 
@@ -101,6 +101,69 @@ def test_only_rule_based_proposals_can_be_approved_in_bulk(tmp_path):
     client = browser(make_ledger(tmp_path / "x", "C VY CK", names=("VY",), **both))
     answer = decide(client, pick(client), pick(client, OTHER_ORDER.ref))
     assert "phải duyệt từng đơn" in answer.json()["error"]
+
+
+def test_a_whole_group_is_approved_only_as_it_was_seen(tmp_path):
+    orders = [replace(GATE, ref=ref) for ref in (REF, "DHXXXXXXXX", "DHYYYYYYYY")]
+    client = gateway(tmp_path, orders, fee=16_000, net=484_000)
+
+    def approve(sure):
+        return client.post(
+            "/api/decide-group",
+            json={"actor": "Lan", "group": FEE_MISMATCH, "seal": sure["seal"]},
+        )
+
+    query = {"group": FEE_MISMATCH, "take": 2}
+    seen = client.get("/api/cases", params=query).json()
+    assert (len(seen["rows"]), seen["total"]) == (2, 3)  # chỉ hiện 2 mục nhưng dấu tính cả nhóm
+    assert (seen["sure"]["count"], seen["sure"]["amount"]) == (3, 1_500_000)
+    decide(client, pick(client))
+    assert "đã đổi từ lúc bạn mở" in approve(seen["sure"]).json()["error"]
+    again = client.get("/api/cases", params=query).json()
+    assert approve(again["sure"]).json() == {"saved": 2}
+    assert client.get("/api/cases", params=query).json()["done"] == 3
+    assert approve(again["sure"]).status_code == 409  # nhóm đã hết, bấm lại không ghi gì
+
+
+def test_proposals_based_on_the_model_are_left_out_of_a_group(client):
+    found = client.get("/api/cases", params={"group": WRONG_REF}).json()
+    assert (found["total"], found["sure"]["count"]) == (1, 0)
+    answer = {"actor": "Lan", "group": WRONG_REF, "seal": found["sure"]["seal"]}
+    assert client.post("/api/decide-group", json=answer).status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("orders", "bank", "gone"),
+    [
+        ([ORDER], [PAID], True),  # xuất lại sao kê thì đơn khớp sạch
+        ([replace(ORDER, customer="Lê Vy")], [replace(PAID, memo="C AN CK")], False),
+    ],
+)
+def test_a_decision_on_old_data_must_be_made_again(tmp_path, orders, bank, gone):
+    ledger = make_ledger(tmp_path)
+    decide(browser(ledger), pick(browser(ledger)))
+    book = Book(reconcile(orders, [], bank), tmp_path / "names-y.jsonl")
+    client = browser(Ledger(book, tmp_path / "ledger.db"))
+
+    found = client.get("/api/cases", params={"group": "changed"}).json()
+    assert (found["changed"], found["done"], found["rows"][0]["ref"]) == (1, 0, REF)
+    assert client.get(f"/api/cases/{REF}").json()["decision"]["actor"] == "Lan"
+    totals = client.get("/api/summary").json()
+    assert totals["total"] == totals["statement"] == 500_000
+    assert len(client.get("/api/export.csv").text.splitlines()) == 1  # chỉ có dòng tiêu đề
+    assert client.post("/api/undo", json={"actor": "Lan", "ref": REF, "note": "cũ"}).is_success
+    found = client.get("/api/cases", params={"group": "changed"}).json()
+    assert (found["changed"], sum(found["groups"].values())) == (0, 0 if gone else 1)
+
+
+def test_summary_and_money_nobody_claims(tmp_path):
+    client = browser(make_ledger(tmp_path, "C AN CK", "=1+1", names=("AN", "")))
+    found = client.get("/api/summary").json()
+    assert found["total"] == found["statement"] == 1_000_000
+    assert found["unclaimed"] == {"count": 1, "amount": 500_000}
+    text = client.get("/api/unclaimed.csv").content.decode("utf-8-sig")
+    [row] = csv.DictReader(text.splitlines())
+    assert (row["ma_dong"], row["noi_dung"]) == ("FT1", "'=1+1")
 
 
 def test_batches_and_orders_inside_them(tmp_path):

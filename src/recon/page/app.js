@@ -1,10 +1,12 @@
 const $ = (id) => document.getElementById(id);
-const money = (n) => `${n.toLocaleString("vi-VN")} đ`;
+const count = (n) => n.toLocaleString("vi-VN");
+const money = (n) => `${count(n)} đ`;
 const day = (iso) => iso.split("-").reverse().slice(0, 2).join("/");
 const time = (iso) => new Date(iso).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" });
 const bare = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toUpperCase();
 
 const NAMES = {
+  changed: "Cần duyệt lại",
   unknown: "Cần quyết định",
   several: "Nhiều lỗi",
   wrong_ref: "Gắn tiền vào đơn",
@@ -22,8 +24,17 @@ const NAMES = {
 const CHANNELS = { gate_a: "cổng A", gate_b: "cổng B", transfer: "chuyển khoản" };
 const nameOf = (label) => label.split("+").map((kind) => NAMES[kind]).join(", ").toLowerCase();
 const titleOf = (r) =>
-  r.batch ? `Lô tiền ${CHANNELS[r.batch.channel]} ngày ${day(r.batch.payout)}` : r.customer || "Không có đơn hàng";
-const state = { group: "unknown", q: "", rows: [], ref: "" };
+  r.gone ? "Không còn trong danh sách lệch"
+    : r.batch ? `Lô tiền ${CHANNELS[r.batch.channel]} ngày ${day(r.batch.payout)}` : r.customer || "Không có đơn hàng";
+// Các dòng của bảng tổng kết không phải là một loại lệch.
+const SUMS = {
+  orders: "Đơn ghi đã thanh toán",
+  fees: "Phí cổng theo hợp đồng",
+  came: "Tiền vào không ghi đúng mã đơn",
+  went: "Tiền ra không ghi mã đơn",
+};
+const STEP = 50; // số mục hiện thêm mỗi lần
+const state = { group: "unknown", q: "", take: STEP, rows: [], ref: "" };
 
 // Mọi chữ trên trang đều đi qua đây dưới dạng text, vì nội dung chuyển khoản do người lạ viết.
 function h(tag, props = {}, ...children) {
@@ -71,11 +82,12 @@ function askName() {
 }
 
 async function load() {
-  const found = await api(`cases?${new URLSearchParams({ group: state.group, q: state.q })}`);
+  const found = await api(`cases?${new URLSearchParams({ group: state.group, q: state.q, take: state.take })}`);
   state.rows = found.rows;
+  if (found.changed) found.groups = { changed: found.changed, ...found.groups };
   const left = Object.values(found.groups).reduce((a, b) => a + b, 0);
-  $("progress").textContent = `Đã duyệt ${found.done} trên ${found.done + left} mục lệch`;
-  const tab = (key, count, kind) =>
+  $("progress").textContent = `Đã duyệt ${count(found.done)} trên ${count(found.done + left)} mục lệch`;
+  const tab = (key, n, kind) =>
     h("button", {
       type: "button",
       className: kind,
@@ -85,23 +97,23 @@ async function load() {
         state.q = $("find").value = "";
         await openFirst();
       }),
-    }, h("span", {}, NAMES[key]), h("span", {}, count.toLocaleString("vi-VN")));
+    }, h("span", {}, NAMES[key]), h("span", {}, count(n)));
   $("groups").replaceChildren(
-    ...Object.entries(found.groups).map(([key, n]) => tab(key, n, key === "unknown" && n ? "urgent" : "")),
+    ...Object.entries(found.groups).map(([key, n]) => tab(key, n, ["changed", "unknown"].includes(key) && n ? "urgent" : "")),
     tab("done", found.done, "done"),
   );
-  drawQueue(found.total);
+  drawQueue(found);
+  return found.groups;
 }
 
-function drawQueue(total) {
-  const { rows, group, q } = state;
-  const shown = rows.length < total ? `${rows.length} mục đầu trên ${total.toLocaleString("vi-VN")}` : `${total} mục`;
-  // Đề xuất dựa vào mô hình đọc thì phải xem từng đơn, chỉ duyệt hàng loạt phần do luật kết luận.
-  const sure = q || group === "done" ? [] : rows.filter((r) => !r.by_model);
+function drawQueue({ total, sure }) {
+  const { rows, q } = state;
+  const more = rows.length < total;
   $("queue").replaceChildren(
     h("div", { className: "bulk" },
-      h("span", { className: "soft" }, rows.length ? shown : ""),
-      sure.length > 1 && h("button", { type: "button", onclick: guard(() => approveAll(sure)) }, `Duyệt ${sure.length} mục theo luật`)),
+      h("span", { className: "soft" }, rows.length ? (more ? `${count(rows.length)} mục đầu trên ${count(total)}` : `${count(total)} mục`) : ""),
+      // Đề xuất dựa vào mô hình đọc thì phải xem từng đơn, chỉ duyệt chung phần do luật kết luận.
+      sure.count > 1 && h("button", { type: "button", onclick: () => askGroup(sure) }, `Duyệt chung ${count(sure.count)} mục`)),
     ...rows.map((r) =>
       h("button", {
         type: "button", className: "row", id: `row-${r.ref}`,
@@ -109,13 +121,18 @@ function drawQueue(total) {
         onclick: guard(() => open(r.ref)),
       },
         h("span", {}, titleOf(r)),
-        h("span", { className: "money" }, money(r.amount)),
+        h("span", { className: "money" }, r.gone ? "" : money(r.amount)),
         h("span", {}, r.decision ? `${r.decision.actor} duyệt: ${nameOf(r.decision.label)}` : r.reason))),
+    more ? h("button", { type: "button", className: "more", onclick: guard(async () => {
+      state.take = rows.length + STEP;
+      await load();
+    }) }, "Xem thêm") : "",
     rows.length ? "" : h("p", { className: "empty" }, q ? "Không tìm thấy đơn nào." : "Nhóm này đã xong."),
   );
 }
 
 async function openFirst() {
+  state.take = STEP;
   await load();
   if (state.rows.length) await open(state.rows[0].ref);
   else {
@@ -163,7 +180,7 @@ function chain(found) {
     return draw([link],
       node("File quyết toán", [
         h("p", { className: "sum" }, money(batch.net)),
-        h("p", {}, `${batch.count.toLocaleString("vi-VN")} giao dịch qua ${CHANNELS[batch.channel]}`),
+        h("p", {}, `${count(batch.count)} giao dịch qua ${CHANNELS[batch.channel]}`),
         h("p", {}, `Hẹn chuyển ngày ${day(batch.payout)}`),
       ]),
       node("Ngân hàng", lines, late ? "Chưa đến ngày tiền về" : "Không có dòng nào mang mã lô này", late));
@@ -248,19 +265,21 @@ function drawCase(found) {
   const el = $("case");
   el.replaceChildren(...[
     h("div", {}, h("h2", {}, titleOf(found)), h("p", { className: "soft" }, h("code", {}, found.ref))),
-    chain(found), leftOut(found), shared(found), possible(found),
+    ...(found.gone ? [] : [chain(found), leftOut(found), shared(found), possible(found)]),
     found.decision ? decided(found) : verdict(found),
   ].filter(Boolean));
   el.scrollTop = 0;
 }
 
-function decided({ ref, decision: d }) {
+function decided({ ref, decision: d, gone, changed }) {
   const note = h("textarea", { id: "undo-note" });
-  return h("section", { className: "verdict" },
+  const old = gone || changed;
+  return h("section", { className: old ? "verdict person" : "verdict" },
     h("p", { className: "say" }, `Đã duyệt: ${nameOf(d.label)}${d.bank_id ? ` ${d.bank_id}` : ""}`),
+    old && h("p", {}, `Số liệu đã đổi từ sau lúc duyệt nên quyết định này không còn được tính. ${gone ? "Hãy hủy nó." : "Hãy hủy rồi duyệt lại."}`),
     h("p", { className: "soft" }, `${d.actor}, ${time(d.at)}${d.note ? `. Ghi chú: ${d.note}` : ""}`),
     h("details", {}, h("summary", {}, "Hủy duyệt"), h("label", { className: "note" }, "Lý do hủy", note),
-      h("p", {}, h("button", { type: "button", onclick: guard(() => undo(ref, note.value)) }, "Hủy quyết định này"))));
+      h("p", {}, h("button", { type: "button", onclick: guard(() => undo(ref, note.value, gone)) }, "Hủy quyết định này"))));
 }
 
 function verdict(found) {
@@ -301,18 +320,27 @@ async function approve({ ref, digest }, { label, bank_id, note = "" }) {
   else await openFirst();
 }
 
-async function approveAll(rows) {
+function askGroup({ count: n, amount, seal }) {
   if (!askName()) return;
-  const choices = rows.map(({ ref, digest, label, bank_id }) => ({ ref, digest, label, bank_id, note: "" }));
-  await api("decide", { choices });
-  toast(`Đã duyệt ${choices.length} mục.`);
-  await openFirst();
+  const { group } = state;
+  $("group-title").textContent = `Duyệt chung ${count(n)} mục "${NAMES[group]}"?`;
+  $("group-note").textContent = `Trị giá ${money(amount)}, tất cả do luật kết luận. Nên xem vài mục đầu danh sách trước, vì đó là các khoản lớn nhất. Duyệt nhầm thì phải hủy từng mục.`;
+  $("group-yes").textContent = `Duyệt ${count(n)} mục`;
+  $("group").returnValue = "";
+  $("group").onclose = guard(async () => {
+    if ($("group").returnValue !== "yes") return;
+    const { saved } = await api("decide-group", { group, seal });
+    toast(`Đã duyệt ${count(saved)} mục.`);
+    await openFirst();
+  });
+  $("group").showModal();
 }
 
-async function undo(ref, note) {
+async function undo(ref, note, gone = false) {
   if (!askName()) return;
   await api("undo", { ref, note });
   toast(`Đã hủy duyệt ${ref}.`);
+  if (gone) return openFirst();
   await load();
   await open(ref);
 }
@@ -326,6 +354,22 @@ $("open-audit").onclick = guard(async () => {
     h("td", {}, l.event === "undo" ? "Hủy duyệt" : `Duyệt: ${nameOf(l.detail.label)} ${l.detail.bank_id}`,
       l.detail.note && h("p", { className: "soft" }, l.detail.note)))));
   $("audit").showModal();
+});
+
+$("open-summary").onclick = guard(async () => {
+  const { rows, total, statement, unclaimed } = await api("summary");
+  const gap = total - statement;
+  $("balance").className = gap ? "bad" : "good";
+  $("balance").textContent = gap ? `Còn lệch ${money(gap)} chưa rõ lý do, hãy kiểm lại ba file dữ liệu.` : "Khớp từng đồng: cộng từng mục ra đúng tổng sao kê.";
+  const line = (name, n, amount, className = "") =>
+    h("tr", { className }, h("td", {}, name), h("td", {}, n ? count(n) : ""), h("td", {}, money(amount)));
+  $("sums").replaceChildren(
+    ...rows.map(([key, n, amount]) => line(SUMS[key] || NAMES[key], n, amount)),
+    line("Cộng lại", 0, total, "total"), line("Tổng sao kê", 0, statement, "total"));
+  $("unclaimed").replaceChildren(
+    `${count(unclaimed.count)} khoản tiền vào chưa đơn nào nhận, tổng ${money(unclaimed.amount)}. `,
+    unclaimed.count ? h("a", { href: "/api/unclaimed.csv", download: "" }, "Tải danh sách") : "");
+  $("summary").showModal();
 });
 
 let typing;
@@ -343,8 +387,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 guard(async () => {
-  await load();
-  const busy = document.querySelector("#groups .urgent") ? "unknown" : "wrong_ref";
-  state.group = busy;
+  const groups = await load();
+  state.group = ["changed", "unknown"].find((key) => groups[key]) || "wrong_ref";
   await openFirst();
 })();
