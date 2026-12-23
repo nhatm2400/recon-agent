@@ -67,6 +67,10 @@ def open_ledger(tmp_path, *data, **more):
     return Ledger(Book(match(*data, **more), tmp_path / "names-x.jsonl"), tmp_path / "x.db")
 
 
+def handed_over(ledger):
+    return replace(ledger.waiting(), seen=set())
+
+
 @pytest.mark.parametrize(
     ("bank", "expected"),
     [
@@ -81,7 +85,7 @@ def open_ledger(tmp_path, *data, **more):
 )
 def test_what_was_waiting_is_settled_in_the_next_period(tmp_path, bank, expected):
     ledger = open_ledger(tmp_path, [LATE, GATE_PAID], [LATE_PAY], [])
-    assert ledger.waiting() == WAITING
+    assert handed_over(ledger) == WAITING
     # Đơn trả qua cổng đã khớp ở kỳ trước nên không xuất hiện lại, chỉ còn lô tiền của nó.
     assert labels([], [], bank, cutoff=END, carried=WAITING) == expected
 
@@ -162,13 +166,13 @@ def test_a_decision_beats_the_proposal(tmp_path):
     line = replace(PAID, line_id="FT0", booked=LAST, memo="C AN CK")
     ledger = open_ledger(tmp_path, [LATE], [], [line])
     unclear = Carried([], [], [PastOrder.of(LATE, 0)])
-    assert ledger.waiting() == unclear  # chưa đọc tên thì chưa biết có phải chờ tiếp không
+    assert handed_over(ledger) == unclear  # chưa đọc tên thì chưa biết có phải chờ tiếp không
     ledger.decide([choose(ledger, label=TIMING, bank_id="", note="khách hẹn mai chuyển")], "Lan")
-    assert ledger.waiting() == Carried([LATE], [])
+    assert handed_over(ledger) == Carried([LATE], [])
     ledger.undo(REF, "Lan", "nhầm")
     read(ledger.book, "FT0", "AN")
     ledger.decide([choose(ledger, label=WRONG_REF)], "Lan")
-    assert ledger.waiting() == Carried([], [], [PastOrder.of(LATE, 500_000)])
+    assert handed_over(ledger) == Carried([], [], [PastOrder.of(LATE, 500_000)])
 
 
 @pytest.mark.parametrize("seed", range(4))
@@ -176,7 +180,7 @@ def test_periods_hand_over_exactly_what_is_waiting(seed, tmp_path):
     """Ba tháng liền: khoản chờ của tháng này, tính từ dữ liệu, đúng bằng đáp án của bộ sinh."""
     late, amount = NOTHING, 0
     for g in periods(2000, seed, 3):
-        for rows in ("orders", "settlement", "past"):
+        for rows in ("orders", "settlement", "past", "seen"):
             assert set(getattr(g.carried, rows)) == set(getattr(late, rows))
         book = well_read(g, tmp_path)
         answers = {t.ref: t.label for t in g.truth}
@@ -224,18 +228,31 @@ def test_the_last_line_of_the_statement_is_the_cutoff(tmp_path):
         assert load_book(tmp_path, "x").result.cutoff == g.cutoff
 
 
+@pytest.mark.parametrize("seed", range(2))
+def test_rows_exported_again_are_not_counted_twice(seed, tmp_path, capsys):
+    """Sao kê và file của cổng tháng 12 được xuất từ ngày 29/11."""
+    first, second = periods(2000, seed, 2)
+    second.save(tmp_path)
+    paid = [s for s in first.settlement if s.paid >= date(2026, 11, 29)]
+    lines = [b for b in first.bank if b.booked >= date(2026, 11, 29)]
+    write_csv(tmp_path / "settlement.csv", paid + second.settlement, Settlement)
+    write_csv(tmp_path / "bank.csv", lines + second.bank, BankLine)
+    book = load_book(tmp_path, "x")
+    assert f"Bỏ {len(paid) + len(lines)} dòng đã tính" in capsys.readouterr().err
+    assert paid and lines and book.result.total == sum(b.amount for b in second.bank)
+    book.readings = well_read(second, tmp_path).readings
+    found = {p.ref: p.label for p in book.proposals()}
+    assert found == {t.ref: t.label for t in second.truth if t.label != OK}
+
+
 @pytest.mark.parametrize(
-    ("name", "row", "message"),
-    [
-        ("orders", Order, "có lẽ chưa thay file"),
-        ("settlement", Settlement, "vừa được chuyển từ kỳ trước sang"),
-    ],
+    ("name", "row"), [("orders", Order), ("settlement", Settlement), ("bank", BankLine)]
 )
-def test_last_months_file_left_in_place_is_rejected(tmp_path, name, row, message):
+def test_last_months_file_left_in_place_is_rejected(tmp_path, name, row):
     first, second = periods(2000, 0, 2)
     second.save(tmp_path)
     write_csv(tmp_path / f"{name}.csv", getattr(first, name), row)
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(ValueError, match=f"{name}.csv chỉ có dòng của kỳ trước"):
         load_book(tmp_path, "x")
 
 

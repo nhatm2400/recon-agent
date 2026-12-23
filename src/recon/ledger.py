@@ -139,7 +139,10 @@ class Ledger:
             old = PastOrder.of(order, received)
             if old.owed or old.created > oldest:
                 past.append(old)
-        return Carried(orders, rows, past)
+        lines = [line for case in result.known.values() for line in (*case.bank, *case.shared)]
+        paid = (row for case in result.known.values() if case.is_batch for row in case.settlement)
+        seen = {row.key for row in (*lines, *result.unlinked, *paid)}
+        return Carried(orders, rows, past, seen)
 
     def load(self, db: sqlite3.Connection, ref: str | None = None) -> dict[str, Decision]:
         where, args = ("", ()) if ref is None else (" WHERE ref = ?", (ref,))

@@ -1,6 +1,7 @@
 """Hai MCP server: một cho agent đọc tên, một cho trợ lý AI hỏi về cả kỳ. Không ai ghi sổ được."""
 
 import argparse
+import sys
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -24,12 +25,18 @@ def load_book(data: Path, model: str) -> Book:
     files = (("orders", Order), ("settlement", Settlement), ("bank", BankLine))
     orders, settlement, bank = (read_csv(data / f"{name}.csv", row) for name, row in files)
     carried = Carried.load(data)
-    if orders and {o.ref for o in orders} <= carried.refs:
-        raise ValueError("orders.csv chỉ có đơn của kỳ trước, có lẽ chưa thay file")
-    if twice := {s.txn_id for s in settlement} & {s.txn_id for s in carried.settlement}:
-        raise ValueError(f"{min(twice)} vừa có ở kỳ này vừa được chuyển từ kỳ trước sang")
     if not bank:
         raise ValueError("bank.csv không có dòng nào nên không biết sao kê có đến ngày nào")
+    refs, seen = carried.refs, carried.seen
+    known = {"orders": (orders, refs), "settlement": (settlement, seen), "bank": (bank, seen)}
+    for name, (rows, old) in known.items():
+        if rows and all(row.key in old for row in rows):
+            raise ValueError(f"{name}.csv chỉ có dòng của kỳ trước, có lẽ chưa thay file")
+    # File xuất chồng vài ngày với kỳ trước thì bỏ dòng đã tính, kẻo thành khách trả hai lần.
+    count = len(settlement) + len(bank)
+    settlement, bank = ([row for row in rows if row.key not in seen] for rows in (settlement, bank))
+    if count := count - len(settlement) - len(bank):
+        print(f"Bỏ {count} dòng đã tính ở kỳ trước", file=sys.stderr)
     cutoff = max(line.booked for line in bank)
     result = reconcile(orders, settlement, bank, cutoff, carried)
     return Book(result, data / f"names-{model}.jsonl")

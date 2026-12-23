@@ -85,6 +85,10 @@ class Order:
     status: str  # paid | refunded
 
     @property
+    def key(self) -> str:
+        return self.ref
+
+    @property
     def pay_days(self) -> list[date]:
         """Những ngày mà khoản khách chuyển cho đơn này có thể về."""
         return [self.created + timedelta(days=i) for i in range(PAY_DAYS + 1)]
@@ -127,6 +131,10 @@ class Settlement:
     payout: date  # ngày cổng hẹn chuyển cả lô về ngân hàng
     agreed: int  # phí theo hợp đồng
 
+    @property
+    def key(self) -> str:
+        return f"{self.channel} {self.txn_id} {self.paid}"
+
 
 @dataclass(frozen=True, slots=True)
 class BankLine:
@@ -134,6 +142,17 @@ class BankLine:
     booked: date
     amount: int  # dương là tiền vào, âm là tiền ra
     memo: str
+
+    @property
+    def key(self) -> str:
+        return f"{self.line_id} {self.booked}"
+
+
+@dataclass(frozen=True, slots=True)
+class Seen:
+    """Một dòng sao kê hay một giao dịch qua cổng đã tính ở kỳ trước."""
+
+    key: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,12 +192,14 @@ _PARSE_FIELD = {
 class Carried:
     """Các khoản kỳ trước chưa thấy tiền về: đơn chuyển khoản, và giao dịch của lô tiền còn chờ.
 
-    Kèm các đơn khác của kỳ trước, vì kỳ này khách vẫn có thể được hoàn tiền.
+    Kèm các đơn khác của kỳ trước, vì kỳ này khách vẫn có thể được hoàn tiền, và mã của những
+    dòng đã tính, vì file kỳ này có thể được xuất chồng vài ngày với kỳ trước.
     """
 
     orders: list[Order]
     settlement: list[Settlement]
     past: list[PastOrder] = field(default_factory=list)
+    seen: set[str] = field(default_factory=set)
 
     @property
     def batches(self) -> set[str]:
@@ -205,12 +226,14 @@ class Carried:
         write_csv(folder / "carried_orders.csv", self.orders, Order)
         write_csv(folder / "carried_settlement.csv", self.settlement, Settlement)
         write_csv(folder / "carried_past.csv", self.past, PastOrder)
+        write_csv(folder / "carried_seen.csv", [Seen(key) for key in sorted(self.seen)], Seen)
 
     @classmethod
     def load(cls, folder: Path) -> "Carried":
-        files = {"orders": Order, "settlement": Settlement, "past": PastOrder}
+        files = {"orders": Order, "settlement": Settlement, "past": PastOrder, "seen": Seen}
         found = ((folder / f"carried_{name}.csv", row) for name, row in files.items())
-        return cls(*(read_csv(path, row) if path.exists() else [] for path, row in found))
+        *rows, seen = (read_csv(path, row) if path.exists() else [] for path, row in found)
+        return cls(*rows, {row.key for row in seen})
 
 
 def write_csv(path: Path, rows: list, cls: type) -> None:
