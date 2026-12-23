@@ -3,14 +3,16 @@
 import csv
 import shutil
 import sys
-from datetime import date
+import zipfile
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
+from openpyxl import Workbook
 
 from recon import __main__ as cli
 from recon.generate import Generator
-from recon.importer import Importer, to_date, to_money
+from recon.importer import DAY, MONEY, Importer, cell_text, to_date, to_money
 from recon.server import load_book
 
 EXAMPLE = Path("vi-du")
@@ -163,6 +165,74 @@ def test_the_example_files_work_from_the_command_line(tmp_path, monkeypatch, cap
         recon("import", EXAMPLE / "nhap.toml", "--data", tmp_path)
 
 
+def to_excel(path, twice=False):
+    """Bản .xlsx của một file mẫu: ngày là ô ngày, tiền và mã toàn số là ô số, trang đầu là bìa."""
+    text = path.read_text(encoding="utf-8")
+    book = Workbook()
+    book.active.append(["BÁO CÁO"])
+    sheet = book.create_sheet("Chi tiết")
+    for row in csv.reader(text.splitlines(), delimiter=";" if ";;" in text else ","):
+        typed = [to_money(cell) if MONEY.fullmatch(cell) else cell or None for cell in row]
+        sheet.append([to_date(cell) if DAY.fullmatch(str(cell)) else cell for cell in typed])
+    if twice:
+        book.copy_worksheet(sheet)
+    book.save(path.with_suffix(".tmp"))
+    # Vài phần mềm ghi vùng có dữ liệu chỉ là ô A1.
+    with zipfile.ZipFile(path.with_suffix(".tmp")) as old:
+        with zipfile.ZipFile(path.with_suffix(".xlsx"), "w") as new:
+            for name in old.namelist():
+                part = old.read(name)
+                if name.endswith("sheet2.xml"):
+                    size = f'<dimension ref="{sheet.dimensions}"'.encode()
+                    assert size in part
+                    part = part.replace(size, b'<dimension ref="A1"')
+                new.writestr(name, part)
+
+
+def test_excel_files_give_the_same_records(tmp_path):
+    whole = example(tmp_path)
+    for path in whole.folder.glob("*.csv"):
+        to_excel(path)
+    config = whole.folder / "nhap.toml"
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text.replace(".csv", ".xlsx"), encoding="utf-8")
+    found = Importer(config)
+    assert found.orders == whole.orders
+    assert found.settlement == whole.settlement
+    assert found.bank == whole.bank
+    assert list(found.skipped.values()) == list(whole.skipped.values())  # đúng cả số dòng
+
+    to_excel(whole.folder / "sao-ke.csv", twice=True)
+    with pytest.raises(ValueError, match="trang 'Chi tiết' và trang 'Chi tiết Copy' đều có"):
+        Importer(config)
+
+
+def test_a_broken_excel_file_is_refused(tmp_path):
+    folder = example(tmp_path).folder
+    to_excel(folder / "sao-ke.csv")
+    raw = (folder / "sao-ke.xlsx").read_bytes()
+    middle = raw.index(b"sheet2.xml") + 200
+    for broken in (raw[:-900], raw[:middle] + b"?????" + raw[middle + 5 :], b"<table><tr><td>"):
+        (folder / "sao-ke.csv").write_bytes(broken)
+        with pytest.raises(ValueError, match="sao-ke.csv: không đọc được, hãy mở bằng Excel"):
+            Importer(folder / "nhap.toml")
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        (None, ""),
+        (1_250_000.0, "1250000"),
+        (1485.0000000000002, "1485"),
+        (12.5, "12.5"),
+        (datetime(2026, 11, 5, 9, 14), "2026-11-05 09:14:00"),
+        (1234567890123456, "1.234568E+15"),  # Excel đã làm tròn số cuối
+    ],
+)
+def test_excel_cells_become_text(value, text):
+    assert cell_text(value) == text
+
+
 def test_a_gateway_file_may_lack_the_batch_the_type_and_the_net(tmp_path):
     dropped = [("nhap.toml", f"{name} = ", "# ") for name in ("type", "net", "batch_id")]
     whole = example(tmp_path / "a").settlement
@@ -171,6 +241,13 @@ def test_a_gateway_file_may_lack_the_batch_the_type_and_the_net(tmp_path):
     assert [s.batch_id for s in found] == batches
     assert [s.net for s in found] == [s.net for s in whole]
     assert [s.type for s in found] == [s.type for s in whole]
+
+
+def test_a_fixed_value_may_be_a_date_or_a_number(tmp_path):
+    fixed = 'fixed = { channel = "Ví A", payout = 2026-11-06, fee = 1650 }'
+    changes = ('fixed = { channel = "Ví A" }', fixed), ('payout = "', '# "'), ('fee = "', '# "')
+    found = example(tmp_path, *(("nhap.toml", *change) for change in changes))
+    assert {(s.payout, s.fee) for s in found.settlement} == {(date(2026, 11, 6), 1650)}
 
 
 def test_the_agreed_fee_may_have_a_fixed_part(tmp_path):
@@ -220,6 +297,8 @@ def test_lines_that_share_a_code_stay_apart(tmp_path):
         ("nhap.toml", "amount_out =", "# ", "cần ghép cột amount"),
         ("don-hang.csv", "2,DH-2042,", "2,DH-2041,", "dòng 7: đơn DH-2041 đã đọc ở trên"),
         ("don-hang.csv", "2,DH-2042,", "2,,", "dòng 7: thiếu mã đơn"),
+        ("don-hang.csv", "2,DH-2042,", '2,"1,23457E+11",', "dòng 7: Excel đã rút gọn mã"),
+        ("don-hang.csv", "03/11/2026 08:32", "2026-11-03", "dòng 8: ngày .* viết khác kiểu"),
         ("don-hang.csv", '"320,000"', "320.5", "dòng 8: không đọc được số tiền '320.5'"),
         ("don-hang.csv", "03/11/2026 08:32", "31/11/2026", "dòng 8: không đọc được ngày"),
         ("don-hang.csv", "/2026 ", "/26 ", "không đọc được dòng nào"),
@@ -251,7 +330,7 @@ def test_files_that_are_not_utf8_are_refused(tmp_path):
     folder = shutil.copytree(EXAMPLE, tmp_path / "vi-du")
     text = (folder / "don-hang.csv").read_text(encoding="utf-8")
     (folder / "don-hang.csv").write_text(text, encoding="utf-16")
-    with pytest.raises(ValueError, match="CSV UTF-8"):
+    with pytest.raises(ValueError, match="hoặc CSV UTF-8"):
         Importer(folder / "nhap.toml")
 
 

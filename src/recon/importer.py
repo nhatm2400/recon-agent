@@ -6,6 +6,8 @@ import io
 import re
 import tomllib
 import unicodedata
+import warnings
+import zipfile
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from datetime import date
@@ -13,8 +15,11 @@ from decimal import Decimal
 from itertools import pairwise, zip_longest
 from pathlib import Path
 
+from openpyxl import load_workbook
+
 from .models import TRANSFER, BankLine, Order, Settlement, write_csv
 
+warnings.filterwarnings("ignore", module="openpyxl")  # như file thiếu kiểu chữ mặc định
 # Với mỗi loại file: các trường phải có, các trường có thể bỏ, và trường ngày.
 FIELDS = {
     "orders": ("file ref created customer amount channel status", "", "created"),
@@ -29,6 +34,10 @@ DAY = re.compile(
 UNIT = re.compile(r"VND|VNĐ|đồng|[đ₫+\s]", re.IGNORECASE)
 # Chấm hay phẩy đều có thể là dấu phân nhóm. Phần lẻ phải bằng 0 vì tiền Việt không có xu.
 MONEY = re.compile(r"(\d{1,3}(?:\.\d{3})+|\d{1,3}(?:,\d{3})+|\d+)(?:[.,]0{1,2})?")
+CODES = {"ref", "txn_id", "batch_id", "line_id"}
+SHORTENED = re.compile(r"\d(?:[.,]\d+)?E\+\d+")  # mã 123456789012 thành 1.23457E+11
+RESAVE = "hãy mở bằng Excel rồi lưu thành .xlsx không có mật khẩu, hoặc CSV UTF-8"
+Rows = Iterator[tuple[int, list[str]]]  # số dòng và các ô
 
 
 class Skipped(Exception):
@@ -61,21 +70,57 @@ def to_money(text: str) -> int:
     return -amount if set(cell) & set("-(") else amount
 
 
-def table(path: Path, columns: dict[str, str]) -> Iterator[tuple[int, dict[str, str]]]:
-    """Số dòng và các ô cần lấy. Phía trên dòng tiêu đề có thể có tên ngân hàng, số tài khoản..."""
+def cell_text(value: object) -> str:
+    """Ô Excel thành chữ. Excel chỉ giữ 15 chữ số nên số dài hơn thì coi như đã bị rút gọn."""
+    if isinstance(value, int | float) and abs(value) >= 10**15:
+        return f"{value:E}"
+    if isinstance(value, float) and (value := round(value, 2)).is_integer():
+        value = int(value)  # ô công thức có khi ra 1485.0000000000002
+    return "" if value is None else str(value)
+
+
+def intact(path: Path, found: Iterator) -> Iterator:
+    """File Excel hỏng thì thư viện báo đủ loại lỗi, đổi hết thành một câu người dùng hiểu được."""
+    try:
+        yield from found
+    except Exception as e:
+        raise ValueError(f"{path.name}: không đọc được, {RESAVE}") from e
+
+
+def excel_sheets(path: Path) -> Iterator[tuple[str, Rows]]:
+    with path.open("rb") as f:
+        for sheet in load_workbook(f, read_only=True, data_only=True):
+            sheet.reset_dimensions()  # vài phần mềm ghi sai vùng có dữ liệu
+            rows = enumerate(sheet.iter_rows(values_only=True), 1)
+            yield sheet.title, intact(path, ((i, list(map(cell_text, row))) for i, row in rows))
+
+
+def sheets(path: Path) -> Iterator[tuple[str, Rows]]:
+    """Từng trang của file Excel, kèm tên. File CSV thì thử từng cách ngăn cột, không có tên."""
+    if zipfile.is_zipfile(path):
+        yield from intact(path, excel_sheets(path))
+        return
     try:
         text = path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError:
-        raise ValueError(f"{path.name}: hãy mở bằng Excel rồi lưu thành kiểu CSV UTF-8") from None
-    names = {field: tidy(name).casefold() for field, name in columns.items()}
-    closest, at = (list(columns.values()), []), {}
+        text = "<"
+    if text.lstrip().startswith("<"):  # file .xls cũ, hoặc trang web được đặt đuôi .xls
+        raise ValueError(f"{path.name}: không đọc được, {RESAVE}")
     for mark in ",;\t":
-        rows, above = csv.reader(io.StringIO(text), delimiter=mark, strict=True), []
+        rows = csv.reader(io.StringIO(text), delimiter=mark, strict=True)
+        yield "", ((rows.line_num, row) for row in rows)
+
+
+def table(path: Path, columns: dict[str, str]) -> Iterator[tuple[int, dict[str, str]]]:
+    """Số dòng và các ô cần lấy. Phía trên dòng tiêu đề có thể có tên ngân hàng, số tài khoản..."""
+    names = {field: tidy(name).casefold() for field, name in columns.items()}
+    closest, used, number = (list(columns.values()), []), None, 0
+    for sheet, rows in sheets(path):
+        above, at = [], {}
         try:
-            for row in rows:
+            for number, row in rows:
                 if at:
-                    cells = {field: tidy("".join(row[i : i + 1])) for field, i in at.items()}
-                    yield rows.line_num, cells
+                    yield number, {f: tidy("".join(row[i : i + 1])) for f, i in at.items()}
                     continue
                 # Tiêu đề có khi gồm hai hàng: "Số tiền" ở trên, "Nợ" và "Có" ở dưới.
                 cells = [tidy(cell) for cell in row]
@@ -84,14 +129,18 @@ def table(path: Path, columns: dict[str, str]) -> Iterator[tuple[int, dict[str, 
                 missing = [columns[f] for f, name in names.items() if heads.count(name) != 1]
                 closest = min(closest, (missing, titles), key=lambda found: len(found[0]))
                 if not missing:
-                    at = {field: heads.index(name) for field, name in names.items()}
+                    if used:
+                        both = f"trang '{used}' và trang '{sheet}' đều có các cột cần đọc"
+                        raise ValueError(f"{path.name}: {both}, hãy gộp lại hoặc xóa bớt một trang")
+                    at, used = {f: heads.index(name) for f, name in names.items()}, sheet
         except csv.Error:
             if at:  # đọc tiếp thì nhiều dòng có thể dính thành một
-                raise ValueError(f"{path.name} dòng {rows.line_num}: sai dấu ngoặc kép") from None
-        if at:
+                raise ValueError(f"{path.name} dòng {number + 1}: sai dấu ngoặc kép") from None
+        if used == "":  # file CSV chỉ có một cách ngăn cột đúng
             return
-    missing, titles = (", ".join(filter(None, found)) for found in closest)
-    raise ValueError(f"{path.name}: không có, hoặc có hai cột tên {missing}. File có: {titles}")
+    if used is None:
+        missing, titles = (", ".join(filter(None, found)) for found in closest)
+        raise ValueError(f"{path.name}: không có, hoặc có hai cột tên {missing}. File có: {titles}")
 
 
 def check(where: str, given: set[str], needed: str, extra: str = "") -> None:
@@ -139,14 +188,20 @@ class Importer:
         for source in sources if isinstance(sources, list) else [sources]:
             columns = dict(source)
             fixed, values = columns.pop("fixed", {}), columns.pop("values", {})
+            fixed = {field: str(value) for field, value in fixed.items()}  # số, hoặc ngày
             check(f"phần {section}", columns.keys() | fixed.keys(), needed, extra)
             self.values = {tidy(word).casefold(): value for word, value in values.items()}
+            self.year_first: dict[str, bool] = {}  # cách viết ngày của từng cột trong file này
             file, before, balances = columns.pop("file"), len(found), []
             for number, cells in table(self.folder / file, columns):
                 cells |= fixed
                 try:
                     if not DAY.fullmatch(cells[day]):
                         raise Skipped("không có ngày")
+                    for code in (cells[field] for field in CODES & cells.keys()):
+                        if SHORTENED.fullmatch(code):
+                            how = "hãy đổi cột này sang kiểu Text trong file gốc rồi xuất lại"
+                            raise ValueError(f"Excel đã rút gọn mã thành '{code}', {how}")
                     found.append(make(cells))
                     if "balance" in cells:
                         balances.append((number, found[-1].amount, to_money(cells["balance"])))
@@ -176,6 +231,14 @@ class Importer:
             raise ValueError(f"chưa rõ '{text}' là gì, hãy thêm vào values một trong: {choices}")
         return value
 
+    def day(self, c: dict[str, str], field: str) -> date:
+        """Excel máy kiểu Mỹ đọc "05/11/2026" thành ngày 11 tháng 5, còn "13/11/2026" để nguyên."""
+        year_first = c[field][:4].isdigit()
+        if self.year_first.setdefault(field, year_first) != year_first:
+            why = "Excel có thể đã đảo ngày với tháng ở một số ô, hãy xuất lại từ phần mềm gốc"
+            raise ValueError(f"ngày '{c[field]}' viết khác kiểu các dòng trên. {why}")
+        return to_date(c[field])
+
     def order(self, c: dict[str, str]) -> Order:
         if not c["ref"]:
             raise ValueError("thiếu mã đơn")
@@ -187,7 +250,7 @@ class Importer:
         first.append(c)
         channel = self.word(c["channel"], (TRANSFER, *self.fees))
         status = self.word(c["status"], ("paid", "refunded"))
-        created, amount = to_date(c["created"]), to_money(c["amount"])
+        created, amount = self.day(c, "created"), to_money(c["amount"])
         return Order(c["ref"], created, c["customer"], amount, channel, status)
 
     def payment(self, c: dict[str, str]) -> Settlement:
@@ -207,7 +270,7 @@ class Importer:
             agreed = int(percent * gross / 100 + fixed + Decimal("0.5"))
             if abs(fee - agreed) <= 1:  # mỗi cổng làm tròn một kiểu
                 agreed = fee
-        paid, payout = to_date(c["paid"]), to_date(c["payout"])
+        paid, payout = self.day(c, "paid"), self.day(c, "payout")
         batch = c.get("batch_id") or f"{channel} {payout:%d/%m/%Y}"
         txn_id = self.unique(c["txn_id"], (type_, paid, gross))
         ids = txn_id, batch, channel, c["ref"] or txn_id
@@ -223,7 +286,7 @@ class Importer:
             raise ValueError("cần ghép cột amount, hoặc cả hai cột amount_in và amount_out")
         if not amount:
             raise Skipped("không có tiền vào hay ra")
-        row = to_date(c["booked"]), amount, c["memo"]
+        row = self.day(c, "booked"), amount, c["memo"]
         if c.get("line_id"):
             return BankLine(self.unique(c["line_id"], row), *row)
         # Mã theo nội dung, để lần sau xuất lại file thì vẫn là mã cũ.
