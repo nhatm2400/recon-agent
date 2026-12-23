@@ -11,10 +11,10 @@ import uvicorn
 from .agent import read_names
 from .baseline import Prediction, by_names, by_rules
 from .gemini import Gemini, LLMError
-from .generate import Generator, from_memos
+from .generate import Generator, from_memos, periods
 from .ledger import Ledger
-from .models import Truth, read_csv
-from .proposals import Book
+from .models import UNKNOWN, Truth, read_csv
+from .proposals import Book, money
 from .public import per_visitor
 from .score import is_right, report, score
 from .server import load_book
@@ -72,15 +72,31 @@ def verify(data: Path) -> None:
         print(f"Mã chốt (nên lưu ở nơi khác để đối chiếu): {audit[-1][-1]}")
 
 
-def serve(data: Path, reader: str, port: int) -> None:
+def open_ledger(data: Path, reader: str) -> Ledger:
     # Không chỉ định thì dùng kết quả đọc mới nhất.
     found = max(data.glob("names-*.jsonl"), key=lambda p: p.stat().st_mtime, default=Path("-"))
     book = load_book(data, reader or found.stem.removeprefix("names-"))
     if book.unread():
         print(f"Còn {len(book.unread())} dòng chưa đọc, các đơn liên quan sẽ chờ người quyết định")
+    return Ledger(book, data / "ledger.db")
+
+
+def serve(data: Path, reader: str, port: int) -> None:
+    app = build_app(open_ledger(data, reader))
     print(f"Mở http://127.0.0.1:{port} để duyệt, Ctrl+C để dừng")
-    app = build_app(Ledger(book, data / "ledger.db"))
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+
+
+def carry(data: Path, reader: str, to: Path) -> None:
+    ledger = open_ledger(data, reader)
+    late, done = ledger.waiting(), ledger.split()[0]
+    late.save(to)
+    what = f"{len(late.orders)} đơn và {len(late.batches)} lô tiền"
+    print(f"Đã chuyển {what}, tổng {money(late.amount)}, sang {to}")
+    if left := [p for p in ledger.book.proposals() if p.ref not in done]:
+        unclear = sum(p.label == UNKNOWN for p in left)
+        print(f"Còn {len(left)} mục chưa duyệt nên đang lấy theo đề xuất, trong đó {unclear} mục")
+        print("chưa đủ căn cứ nên chưa được chuyển. Duyệt xong hãy chạy lại lệnh này.")
 
 
 def demo(data: Path, port: int, public: bool) -> None:
@@ -107,33 +123,41 @@ def main() -> None:
     gen.add_argument("--n", type=int, default=5000)
     gen.add_argument("--seed", type=int, default=7)
     gen.add_argument("--memos", type=Path, help="lấy nội dung chuyển khoản từ file viết tay")
+    gen.add_argument("--periods", type=int, help="số tháng liền nhau, mỗi tháng một thư mục con")
     score_ = sub.add_parser("run", help="khớp, phân loại và chấm điểm")
     score_.add_argument("--errors", action="store_true", help="in từng case agent làm sai")
     agent = sub.add_parser("agent", help="cho agent đọc dòng tiền chưa rõ (cần GEMINI_API_KEY)")
     check = sub.add_parser("verify", help="kiểm nhật ký duyệt có bị sửa không")
     web = sub.add_parser("web", help="mở giao diện duyệt trên máy")
-    web.add_argument("--reader", default="", help="dùng kết quả đọc của mô hình nào")
+    late = sub.add_parser("carry", help="chuyển các khoản chưa thấy tiền về sang kỳ sau")
+    late.add_argument("--to", type=Path, required=True, help="thư mục dữ liệu của kỳ sau")
+    for p in (web, late):
+        p.add_argument("--reader", default="", help="dùng kết quả đọc của mô hình nào")
     show = sub.add_parser("demo", help="mở giao diện trên dữ liệu mẫu, không cần khóa")
     show.add_argument("--public", action="store_true", help="mở cho mọi người, mỗi người một sổ")
     for p in (web, show):
         p.add_argument("--port", type=int, default=8000)
-    for p in (gen, score_, agent, check, web, show):
+    for p in (gen, score_, agent, check, web, late, show):
         p.add_argument("--data", type=Path, default=Path("data-demo" if p is show else "data"))
     args = parser.parse_args()
 
     try:
         if args.command == "generate":
-            if any(args.data.glob("*.jsonl")) or any(args.data.glob("*.db")):
+            if any(args.data.rglob("*.jsonl")) or any(args.data.rglob("*.db")):
                 sys.exit(f"{args.data} đang có kết quả đọc hoặc sổ duyệt, hãy dùng thư mục khác")
-            made = from_memos(args.memos) if args.memos else Generator(args.n, args.seed).run()
-            made.save(args.data)
-            print(f"Đã sinh {len(made.orders)} đơn hàng vào {args.data}")
+            many = periods(args.n, args.seed, args.periods or 1)
+            for made in [from_memos(args.memos)] if args.memos else many:
+                folder = args.data / f"{made.start:%Y-%m}" if args.periods else args.data
+                made.save(folder)
+                print(f"Đã sinh {len(made.orders)} đơn hàng vào {folder}")
         elif args.command == "run":
             run(args.data, args.errors)
         elif args.command == "verify":
             verify(args.data)
         elif args.command == "web":
             serve(args.data, args.reader, args.port)
+        elif args.command == "carry":
+            carry(args.data, args.reader, args.to)
         elif args.command == "demo":
             demo(args.data, args.port, args.public)
         else:

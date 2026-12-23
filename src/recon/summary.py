@@ -50,7 +50,8 @@ class Summary:
     def __init__(self, book: Book):
         self.book = book
         cases = (*book.result.matched, *book.result.cases)
-        paid = [c.order.amount for c in cases if c.order and c.order.status == "paid"]
+        orders = (c.order for c in cases if c.order and not c.carried)
+        paid = [order.amount for order in orders if order.status == "paid"]
         self.orders, self.due = len(paid), sum(paid)
         self.fees = sum(agreed_fees(c) for c in cases if not c.is_batch)
         self.proposed = {p.ref: p for p in book.proposals()}
@@ -77,8 +78,11 @@ class Summary:
         taken = {d.bank_id for d in decisions.values()}
         loose = [b.amount for i, b in self.loose.items() if i not in taken]
         came, went = [a for a in loose if a > 0], [a for a in loose if a < 0]
+        old = self.book.result.carried
+        carried = len(old.orders) + len(old.batches)
         rows = [
             ("orders", self.orders, self.due),
+            *([("carried", carried, old.amount)] if carried else []),
             ("fees", 0, -self.fees),
             *((kind, count[kind], amount[kind]) for kind in (*KINDS, UNKNOWN, OK) if count[kind]),
             ("came", len(came), sum(came)),

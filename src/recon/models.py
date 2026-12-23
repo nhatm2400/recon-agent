@@ -8,8 +8,6 @@ from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
 
-PERIOD_START = date(2026, 11, 1)
-CUTOFF = date(2026, 11, 30)  # sao kê chỉ có giao dịch đến hết ngày này
 # Kênh thanh toán và phí theo hợp đồng, phần nghìn. Khách chuyển khoản thẳng thì không mất phí.
 TRANSFER = "transfer"
 CHANNELS = {"gate_a": 22, "gate_b": 15, TRANSFER: 0}
@@ -153,6 +151,33 @@ _PARSE_FIELD = {
     (Settlement, "channel"): one_of(*(c for c in CHANNELS if c != TRANSFER)),
     (Settlement, "type"): one_of("payment", "refund"),
 }
+
+
+@dataclass(frozen=True)
+class Carried:
+    """Các khoản kỳ trước chưa thấy tiền về: đơn chuyển khoản, và giao dịch của lô tiền còn chờ."""
+
+    orders: list[Order]
+    settlement: list[Settlement]
+
+    @property
+    def batches(self) -> set[str]:
+        return {row.batch_id for row in self.settlement}
+
+    @property
+    def amount(self) -> int:
+        return sum(o.amount for o in self.orders) + sum(s.net for s in self.settlement)
+
+    def save(self, folder: Path) -> None:
+        folder.mkdir(parents=True, exist_ok=True)
+        write_csv(folder / "carried_orders.csv", self.orders, Order)
+        write_csv(folder / "carried_settlement.csv", self.settlement, Settlement)
+
+    @classmethod
+    def load(cls, folder: Path) -> "Carried":
+        files = (("carried_orders.csv", Order), ("carried_settlement.csv", Settlement))
+        found = ((folder / name, row) for name, row in files)
+        return cls(*(read_csv(path, row) if path.exists() else [] for path, row in found))
 
 
 def write_csv(path: Path, rows: list, cls: type) -> None:

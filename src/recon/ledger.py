@@ -12,6 +12,7 @@ from dataclasses import astuple, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .models import TIMING, Carried
 from .proposals import Book
 
 SCHEMA = """
@@ -107,6 +108,24 @@ class Ledger:
     def decisions(self) -> dict[str, Decision]:
         with self.connect() as db:
             return self.load(db)
+
+    def split(self) -> tuple[dict[str, Decision], dict[str, Decision]]:
+        """Quyết định còn hiệu lực, và quyết định phải duyệt lại vì số liệu gốc đã đổi."""
+        good, changed = {}, {}
+        for ref, decision in self.decisions().items():
+            (changed if self.stale(decision) else good)[ref] = decision
+        return good, changed
+
+    def waiting(self) -> Carried:
+        """Những khoản phải chờ tiếp ở kỳ sau. Mục nào chưa duyệt thì theo đề xuất."""
+        good, _ = self.split()
+        found = [
+            case
+            for ref, case in self.book.cases.items()
+            if (good.get(ref) or self.book.propose(ref)).label == TIMING
+        ]
+        orders = [case.order for case in found if case.order]
+        return Carried(orders, [row for case in found if case.is_batch for row in case.settlement])
 
     def load(self, db: sqlite3.Connection, ref: str | None = None) -> dict[str, Decision]:
         where, args = ("", ()) if ref is None else (" WHERE ref = ?", (ref,))

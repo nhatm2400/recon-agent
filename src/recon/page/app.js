@@ -29,6 +29,7 @@ const titleOf = (r) =>
 // Các dòng của bảng tổng kết không phải là một loại lệch.
 const SUMS = {
   orders: "Đơn ghi đã thanh toán",
+  carried: "Kỳ trước chuyển sang",
   fees: "Phí cổng theo hợp đồng",
   came: "Tiền vào không ghi đúng mã đơn",
   went: "Tiền ra không ghi mã đơn",
@@ -88,7 +89,7 @@ async function load() {
   $("notice").hidden = !found.notice;
   if (found.changed) found.groups = { changed: found.changed, ...found.groups };
   const left = Object.values(found.groups).reduce((a, b) => a + b, 0);
-  $("progress").textContent = `Đã duyệt ${count(found.done)} trên ${count(found.done + left)} mục lệch`;
+  $("progress").textContent = `Sao kê đến ${day(found.cutoff)}, đã duyệt ${count(found.done)} trên ${count(found.done + left)} mục lệch`;
   const tab = (key, n, kind) =>
     h("button", {
       type: "button",
@@ -266,7 +267,8 @@ const say = ({ label, bank_id, actions }) =>
 function drawCase(found) {
   const el = $("case");
   el.replaceChildren(...[
-    h("div", {}, h("h2", {}, titleOf(found)), h("p", { className: "soft" }, h("code", {}, found.ref))),
+    h("div", {}, h("h2", {}, titleOf(found)),
+      h("p", { className: "soft" }, h("code", {}, found.ref), found.carried && " · chờ tiền từ kỳ trước")),
     ...(found.gone ? [] : [chain(found), leftOut(found), shared(found), possible(found)]),
     found.decision ? decided(found) : verdict(found),
   ].filter(Boolean));

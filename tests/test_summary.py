@@ -3,11 +3,10 @@ from dataclasses import replace
 
 import pytest
 from test_ledger import choose, make_ledger
-from test_recon import GATE, ORDER, PAID, PAY, PAYOUT, REF, REFUND
+from test_recon import GATE, ORDER, PAID, PAY, PAYOUT, REF, REFUND, match
 
 from recon.generate import Generator
 from recon.ledger import Decision
-from recon.match import reconcile
 from recon.proposals import Book
 from recon.summary import Summary, gaps
 
@@ -23,7 +22,7 @@ def explained(summary, decisions=None):
 def test_every_dong_is_explained(seed, tmp_path):
     """Bảng cộng từng case, còn tổng sao kê cộng thẳng từ file: thiếu hay đếm trùng là lệch ngay."""
     g = Generator(3000, seed).run()
-    book = Book(reconcile(g.orders, g.settlement, g.bank), tmp_path / "names-x.jsonl")
+    book = Book(g.result(), tmp_path / "names-x.jsonl")
     summary, rng = Summary(book), random.Random(seed)
     explained(summary)
     decisions, used = {}, {""}
@@ -36,7 +35,7 @@ def test_every_dong_is_explained(seed, tmp_path):
 
 
 def book_of(tmp_path, order, settlement=(), bank=()):
-    return Book(reconcile([order], list(settlement), list(bank)), tmp_path / "names-x.jsonl")
+    return Book(match([order], list(settlement), list(bank)), tmp_path / "names-x.jsonl")
 
 
 @pytest.mark.parametrize(

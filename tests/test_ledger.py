@@ -8,10 +8,9 @@ from dataclasses import replace
 
 import pytest
 from test_proposals import OTHER_ORDER, make_book, read
-from test_recon import BATCH, GATE, ORDER, PAY, PAYOUT, REF
+from test_recon import BATCH, GATE, ORDER, PAY, PAYOUT, REF, match
 
 from recon.ledger import Choice, Ledger, Refused
-from recon.match import reconcile
 from recon.models import DUPLICATE, MISSING_RECORD, OK, WRONG_REF
 from recon.proposals import Book
 
@@ -199,7 +198,7 @@ def test_any_change_inside_an_approved_batch_is_found(tmp_path):
     orders = [replace(GATE, ref=row.ref) for row in rows]
 
     def open_with(settlement):
-        book = Book(reconcile(orders, settlement, [PAYOUT]), tmp_path / "names-x.jsonl")
+        book = Book(match(orders, settlement, [PAYOUT]), tmp_path / "names-x.jsonl")
         return Ledger(book, tmp_path / "ledger.db")
 
     ledger = open_with(rows)

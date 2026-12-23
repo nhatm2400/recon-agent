@@ -12,7 +12,8 @@
 | 4 | Giao diện duyệt chạy trên máy | Xong |
 | 5 | Hai cổng thanh toán, chuyển khoản thẳng, tiền về theo lô, đơn có nhiều lỗi | Xong |
 | 6 | Tổng kết kỳ, duyệt chung cả nhóm | Xong |
-| 7 | Bản chạy thử công khai | Code xong, chưa đưa lên mạng |
+| 7 | Khoản chưa về được chờ tiếp ở kỳ sau | Xong |
+| 8 | Bản chạy thử công khai | Code xong, chưa đưa lên mạng |
 
 ## Chạy thử
 
@@ -68,7 +69,7 @@ Luật cộng tổng rồi mới so, nên những chuyện bình thường khôn
 | Mã | Nghĩa |
 |---|---|
 | `fee_mismatch` | Cổng thu phí khác hợp đồng |
-| `timing` | Tiền còn có thể về sau ngày chốt sao kê |
+| `timing` | Tiền còn có thể về sau ngày chốt sao kê, kỳ sau sẽ chờ tiếp |
 | `duplicate` | Khách trả thừa một lần cho cùng một đơn |
 | `refund_unrecorded` | Đã hoàn tiền nhưng đơn hàng vẫn ghi đã thanh toán |
 | `refund_missing` | Đơn ghi đã hoàn tiền nhưng chưa hoàn, hoặc hoàn thiếu |
@@ -140,6 +141,22 @@ Nút "Tổng kết" trả lời câu hỏi cuối cùng của một kỳ: vì sa
 - Đề xuất chưa duyệt thì chưa được tính. Duyệt xong, khoản tiền mới chuyển từ mục "không ghi đúng mã đơn" sang đơn của nó.
 - Những khoản tiền vào mà chưa đơn nào nhận tải về được thành một danh sách, để hỏi khách hoặc trả lại.
 - Bảng khớp nghĩa là không đồng nào bị bỏ quên hay bị đếm hai lần. Nó không chứng tỏ các kết luận đều đúng. Đã kiểm trên 40 bộ dữ liệu (200.000 đơn), trước và sau khi duyệt ngẫu nhiên.
+
+### Từ kỳ này sang kỳ sau
+
+Khách đặt ngày 30/11 mà 1/12 mới chuyển khoản thì sao kê tháng 11 chưa có tiền. Lô tiền cổng hẹn chuyển ngày 1/12 cũng vậy. Những khoản này không phải lỗi, nhưng quên mang sang tháng 12 thì tiền về sẽ không biết là của ai.
+
+```powershell
+python -m recon generate --periods 2                          # data/2026-11 và data/2026-12
+python -m recon carry --data data/2026-11 --to data/2026-12   # sau khi duyệt xong tháng 11
+python -m recon web --data data/2026-12
+```
+
+- `carry` lấy theo quyết định đã duyệt, mục chưa duyệt thì theo đề xuất, rồi ghi hai file `carried_orders.csv` và `carried_settlement.csv` vào thư mục của kỳ sau. Duyệt thêm thì chạy lại được.
+- Đơn chuyển khoản được chờ tiếp như một đơn bình thường. Đơn trả qua cổng đã khớp với file quyết toán ở kỳ trước nên chỉ còn chờ lô tiền của nó, không bị báo lệch lần nữa.
+- Bảng tổng kết của kỳ sau có dòng "Kỳ trước chuyển sang", đúng bằng dòng "Tiền về kỳ sau" của kỳ trước.
+- Một đơn có mặt ở cả hai kỳ, ví dụ quên thay file của tháng trước, thì chương trình dừng chứ không cộng hai lần.
+- Đã kiểm trên 24 chuỗi bốn tháng liền (480.000 đơn): khoản mang sang đúng với đáp án và bảng tổng kết khớp ở mọi tháng, với điều kiện mọi tên đều được đọc đúng.
 
 ## Dữ liệu và cách chấm
 
@@ -235,7 +252,9 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 - Câu nước đôi vẫn có thể bị gắn nhầm: `ban thao hop dong, thanh toan dot 1` từng được đọc thành khách tên Thảo. Vì vậy đề xuất dựa vào mô hình luôn phải có người duyệt từng đơn.
 - Mới tách được tên chủ tài khoản trong nội dung kiểu Vietcombank (`MBVCB...CT tu`). Ngân hàng khác ghi kiểu khác thì mô hình đọc nguyên cả dòng.
 - Cổng chuyển tiền vào ngày làm việc kế tiếp là giả định của bộ dữ liệu, mỗi hợp đồng thật có thể khác.
-- Ngày lễ là danh sách ghi sẵn trong `models.py` cho kỳ này, phải tự cập nhật theo năm.
+- Ngày chốt của một kỳ là ngày của dòng cuối trong sao kê, nên file sao kê phải có đến hết kỳ.
+- Đơn đã khớp ở kỳ trước mà kỳ này mới hoàn tiền thì bị báo là thiếu đơn, vì mỗi kỳ chỉ biết đơn của mình và những khoản được chuyển sang.
+- Ngày lễ dùng để sinh dữ liệu là danh sách ghi sẵn trong `models.py`, mới có đến Tết dương lịch 2027.
 - Mỗi lô tiền phải về bằng một dòng sao kê và ghi đúng mã lô. Cổng chuyển một lô làm nhiều lần thì bị báo lệch.
 - Dữ liệu thử có tối đa hai lỗi trên một đơn.
 - Giao diện chưa có đăng nhập nên chỉ dùng cho một người trên một máy. Bản công khai tách sổ theo trình duyệt chứ không biết ai là ai, nên chỉ để xem thử.
@@ -252,7 +271,7 @@ Ba lần đo đầu dùng thiết kế cũ và bộ dữ liệu cũ, dễ hơn (
 | `src/recon/match.py` | Khớp bằng luật |
 | `src/recon/baseline.py` | Phân loại case bằng luật; luật so tên để làm đối thủ của agent |
 | `src/recon/proposals.py` | Kiểm tên mô hình chép ra, so tên và ra đề xuất |
-| `src/recon/ledger.py` | Sổ duyệt và nhật ký |
+| `src/recon/ledger.py` | Sổ duyệt, nhật ký, các khoản chuyển sang kỳ sau |
 | `src/recon/summary.py` | Tổng kết kỳ, tiền vào chưa đơn nào nhận |
 | `src/recon/web.py`, `src/recon/page/` | Giao diện duyệt |
 | `src/recon/public.py` | Bản chạy thử công khai, mỗi trình duyệt một sổ |

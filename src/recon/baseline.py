@@ -3,12 +3,12 @@
 import re
 from collections import Counter
 from dataclasses import dataclass
+from datetime import date
 
 from .match import Case, Result, makes_sense, wrong_fees
 from .models import (
     AMOUNT_MISMATCH,
     BATCH_MISMATCH,
-    CUTOFF,
     DUPLICATE,
     FEE_MISMATCH,
     MISSING_RECORD,
@@ -47,9 +47,9 @@ def signed_by(customer: str, memo: str) -> bool:
     return bool(name) and name in text and not FOR_SOMEONE.search(text.replace(name, ""))
 
 
-def absent(case: Case) -> str:
+def absent(case: Case, cutoff: date) -> str:
     """Kết luận khi không khoản nào là của khách: thiếu tiền, hay còn hạn chuyển sau ngày chốt."""
-    return TIMING if case.order.pay_days[-1] > CUTOFF else MISSING_RECORD
+    return TIMING if case.order.pay_days[-1] > cutoff else MISSING_RECORD
 
 
 def money_kinds(case: Case) -> set[str]:
@@ -81,7 +81,7 @@ def find_payment(case: Case, result: Result) -> Prediction:
         kinds = {WRONG_REF} if found[0].amount == order.amount else {WRONG_REF, AMOUNT_MISMATCH}
         return Prediction(case.ref, label_of(kinds), found[0].line_id)
     # Có tiền đúng số, đúng ngày nhưng không rõ của ai: luật không được đoán.
-    return Prediction(case.ref, UNKNOWN if lines or found else absent(case))
+    return Prediction(case.ref, UNKNOWN if lines or found else absent(case, result.cutoff))
 
 
 def classify(case: Case, result: Result) -> Prediction:
@@ -91,7 +91,7 @@ def classify(case: Case, result: Result) -> Prediction:
         return find_payment(case, result)
     if case.is_batch and case.bank:
         return Prediction(case.ref, BATCH_MISMATCH)
-    if case.is_batch and case.settlement[0].payout > CUTOFF:
+    if case.is_batch and case.settlement[0].payout > result.cutoff:
         return Prediction(case.ref, TIMING)
     if case.order is None or not case.paid:
         return Prediction(case.ref, MISSING_RECORD)
@@ -106,7 +106,7 @@ def by_rules(result: Result) -> list[Prediction]:
             found[i] = Prediction(p.ref, UNKNOWN)
         elif p.label == UNKNOWN and case.unpaid:
             if all(claims[b.line_id] == 1 for b in result.near(case)):  # khoản nào cũng đã có chủ
-                found[i] = Prediction(p.ref, absent(case))
+                found[i] = Prediction(p.ref, absent(case, result.cutoff))
     return found
 
 
@@ -127,6 +127,7 @@ def by_names(result: Result) -> list[Prediction]:
             named = given in words and not words & SURNAMES - {ho}
             if line.line_id not in taken and (named or bank_name(holder) == name):
                 ours.append(line.line_id)
-        label = WRONG_REF if len(ours) == 1 else UNKNOWN if ours else absent(case)
+        nobody = absent(case, result.cutoff)
+        label = WRONG_REF if len(ours) == 1 else UNKNOWN if ours else nobody
         found[case.ref] = Prediction(case.ref, label, ours[0] if len(ours) == 1 else "")
     return list(found.values())

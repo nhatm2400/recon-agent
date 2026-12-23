@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from functools import cached_property
 
-from .models import TRANSFER, BankLine, Order, Settlement, contract_fee
+from .models import TRANSFER, BankLine, Carried, Order, Settlement, contract_fee
 
 REF = re.compile(r"\b(?:DH|LO)[A-Z0-9]{8}\b")  # mã đơn hoặc mã lô
 
@@ -27,6 +27,7 @@ class Case:
     bank: list[BankLine] = field(default_factory=list)
     is_batch: bool = False
     shared: list[BankLine] = field(default_factory=list)  # ghi nhiều mã đơn mà tổng không khớp
+    carried: bool = False  # còn chờ tiền từ kỳ trước
 
     @property
     def by_transfer(self) -> bool:
@@ -58,6 +59,8 @@ class Result:
     cases: list[Case]  # cần xem xét
     unlinked: list[BankLine]  # dòng sao kê không ghi mã đơn hay mã lô nào
     total: int  # tổng mọi dòng sao kê
+    cutoff: date  # sao kê có đến hết ngày này
+    carried: Carried
 
     @cached_property
     def by_id(self) -> dict[str, BankLine]:
@@ -148,13 +151,25 @@ def shares(line: BankLine, cases: list[Case]) -> list[BankLine]:
     return parts if sum(part.amount for part in parts) == line.amount else []
 
 
-def reconcile(orders: list[Order], settlement: list[Settlement], bank: list[BankLine]) -> Result:
+def reconcile(
+    orders: list[Order],
+    settlement: list[Settlement],
+    bank: list[BankLine],
+    cutoff: date,
+    carried: Carried,
+) -> Result:
     groups = {order.ref: Case(order.ref, order) for order in orders}
+    groups |= {order.ref: Case(order.ref, order, carried=True) for order in carried.orders}
     for row in settlement:
         for ref, is_batch in ((row.ref, False), (row.batch_id, True)):
             if ref not in groups:
                 groups[ref] = Case(ref, is_batch=is_batch)
             groups[ref].settlement.append(row)
+    for row in carried.settlement:  # đã so với đơn ở kỳ trước, nay chỉ còn chờ tiền của cả lô
+        if row.batch_id not in groups:
+            groups[row.batch_id] = Case(row.batch_id, is_batch=True)
+        groups[row.batch_id].carried = True
+        groups[row.batch_id].settlement.append(row)
 
     unlinked = []
     for line in bank:
@@ -168,4 +183,5 @@ def reconcile(orders: list[Order], settlement: list[Settlement], bank: list[Bank
     split = defaultdict(list)
     for case in groups.values():
         split[is_clean(case)].append(case)
-    return Result(split[True], split[False], unlinked, sum(line.amount for line in bank))
+    total = sum(line.amount for line in bank)
+    return Result(split[True], split[False], unlinked, total, cutoff, carried)
