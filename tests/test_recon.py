@@ -391,20 +391,33 @@ def test_generated_data_and_answers_agree_with_the_code(seed, tmp_path):
     assert (s["wrong"], s["needless"]) == (0, 0)
 
 
+SECOND, THIRD, FOURTH = ([str(n + i) for i in range(1, 6)] for n in (500, 700, 800))
+
+
 @pytest.mark.parametrize(
-    ("sets", "right", "total"),
+    ("model", "sets", "right", "total"),
     [
-        (("501", "502", "503", "504", "505"), 389, 402),
-        (("memos_3",), 107, 108),  # lúc đo là 106, luật về "cho me Xuan" thêm vào sau đó
+        ("gemini-3.1-flash-lite", SECOND, 391, 402),  # lúc đo là 389
+        ("gemini-3.1-flash-lite", ("memos_3",), 107, 108),  # lúc đo là 106, gắn nhầm 1
+        ("gemini-3.1-flash-lite", THIRD, 387, 390),
+        ("gemini-3.1-flash-lite", ("memos_4",), 113, 115),  # lúc đo là 109, gắn nhầm 1
+        ("gemini-3.1-flash-lite", FOURTH, 344, 346),
+        ("gemini-3.1-flash-lite", ("memos_5",), 113, 114),  # lúc đo là 111
+        ("gemini-3.5-flash-lite", SECOND, 387, 402),
+        ("gemini-3.5-flash-lite", ("memos_3",), 107, 108),
+        ("gemini-3.5-flash-lite", THIRD, 385, 390),  # lúc đo là 376
+        ("gemini-3.5-flash-lite", ("memos_4",), 114, 115),  # lúc đo là 107, gắn nhầm 3
+        ("gemini-3.5-flash-lite", FOURTH, 341, 346),
+        ("gemini-3.5-flash-lite", ("memos_5",), 111, 114),  # lúc đo là 109
     ],
 )
-def test_the_final_measurement_can_be_scored_again(sets, right, total, tmp_path):
-    """Kết quả đọc thật của lần đo chốt thứ hai, chấm lại mà không cần khóa API."""
+def test_the_final_measurement_can_be_scored_again(model, sets, right, total, tmp_path):
+    """Kết quả đọc thật của các lần đo, chấm lại bằng code hiện tại mà không cần khóa API."""
     found = []
     for name in sets:
         memos = Path("eval") / f"{name}.csv"
         g = from_memos(memos) if memos.exists() else Generator(5000, int(name)).run()
-        read = shutil.copy(f"eval/readings/gemini-3.1-flash-lite/{name}.jsonl", tmp_path)
+        read = shutil.copy(f"eval/readings/{model}/{name}.jsonl", tmp_path)
         book = Book(g.result(), Path(read))
         guesses = [Prediction(p.ref, p.label, p.bank_id) for p in book.proposals()]
         s = score(book.result, guesses, g.truth)

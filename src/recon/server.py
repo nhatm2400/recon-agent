@@ -12,7 +12,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from .ledger import Ledger
 from .match import reconcile
 from .models import KINDS, UNKNOWN, BankLine, Carried, Order, Settlement, read_csv
-from .proposals import MARKUP, Book, Reading
+from .names import steers
+from .proposals import Book, Reading
 from .summary import Summary
 
 BATCH = 20
@@ -115,7 +116,7 @@ def build_desk(ledger: Ledger) -> MCPServer:
         facts = book.facts(ref)
         for line in (*facts["bank"], *facts["shared"], *facts["possible_bank"]):
             reading = book.readings.get(line["line_id"])
-            if MARKUP.search(line["memo"]) or (reading and reading.suspicious):
+            if steers(line["memo"]) or (reading and reading.suspicious):
                 line["memo"] = "(có dấu hiệu gài câu lệnh, hãy xem trên giao diện duyệt)"
         return {**facts, "proposal": asdict(book.propose(ref))}
 

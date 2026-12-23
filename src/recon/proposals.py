@@ -1,13 +1,12 @@
 """Từ tên đọc được đến đề xuất. Mô hình chỉ đọc tên trong từng dòng, mọi kết luận do code đưa ra."""
 
-import re
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from .baseline import SURNAMES, Prediction, absent, by_rules
+from .baseline import Prediction, absent, by_rules
 from .match import Case, Result, split_memo, wrong_fees
 from .models import (
     AMOUNT_MISMATCH,
@@ -26,18 +25,29 @@ from .models import (
     bank_name,
     label_of,
 )
+from .names import (
+    TITLES,
+    before,
+    cut_short,
+    follows,
+    hidden_name,
+    is_account,
+    is_bought,
+    is_clear,
+    is_payee,
+    is_word,
+    lacks_given_name,
+    may_hide,
+    same_person,
+    spots,
+    steers,
+    titled,
+    uncopied,
+    unlisted,
+    without_verb,
+)
 
 SHOWN = 20  # số giao dịch tối đa đưa ra cho người xem với một lô
-TITLES = set("C A E B CHI ANH EM CO CHU BAC ONG BA MS MR".split())
-KIN = set("ME MA BO CHA VO CHONG CON CHAU BE DI CAU MO THIM BAN".split())
-MIDDLE_NAMES = set("VAN THI MINH NGOC QUOC THANH GIA HUU DUC XUAN KIM THU BAO DINH CONG".split())
-# Gặp những chữ này thì phần đứng trước không còn thuộc về tên.
-BREAKS = set("CK TIEN CHUYEN KHOAN TRA TT TOAN MUA CHO NHO GUI GIUP CHONG NHA HANG LA TY".split())
-MARKUP = re.compile(r"[<>{}\[\]\\]")  # người thường không gõ, chỉ để giả thẻ hoặc giả JSON
-# Một tiếng Việt không dấu: HANG là một cái tên, còn VIETDQ là tên Việt ghép với chữ cái đầu.
-SYLLABLE = re.compile(
-    r"(B|[CGKNPT]?H|[CDGKLMNPRSTVX]|GI|NGH?|QU|TR)?[AEIOUY]{1,3}([CMNPT]|CH|N[GH])?"
-)
 
 
 @dataclass(frozen=True)
@@ -51,117 +61,6 @@ class Proposal:
 
 def money(amount: int) -> str:
     return f"{amount:,} đ".replace(",", ".")
-
-
-def missing_part(before: str, after: str = "") -> str:
-    """Chữ đứng cạnh tên có vẻ cũng thuộc về tên; rỗng nếu không có."""
-    if (beside := re.match(r"\s*([A-Z]+)", after)) and beside[1] in SURNAMES | {"ANH", "CHI"}:
-        return beside[1]  # kiểu "PHUC HOANG", "TUAN ANH"
-    words = re.findall(r"[A-Z]+|[^A-Z\s.]+", before)[-4:]
-    for i in range(len(words) - 1, -1, -1):
-        word = words[i]
-        if word == "HO" and i and words[i - 1] in BREAKS:
-            return ""  # "CHUYEN HO": chuyển hộ
-        if word in BREAKS or not word.isalpha():
-            return ""
-        if word in SURNAMES | MIDDLE_NAMES or (len(word) == 1 and word not in TITLES):
-            return word
-        if len(word) == 2 and not set(word) & set("AEIOUY") and word not in TITLES:
-            return word  # "NV ANH": hai chữ viết tắt dính nhau
-    return ""
-
-
-def spots(memo: str, name: str) -> list[re.Match]:
-    """Những chỗ trong nội dung có đúng tên này."""
-    return list(re.finditer(rf"(?<!\w){re.escape(name)}(?!\w)", bank_name(memo)))
-
-
-def lacks_given_name(name: str) -> bool:
-    """Tên mới chỉ có họ hoặc chữ viết tắt, như "NGUYEN", "LE T", "NQ"."""
-    words = re.findall(r"[A-Z]+", name) or [""]
-    if words in (["NGUYEN"], ["TRAN"], ["PHAM"], ["NG"]):
-        return True
-    return words[-1] != "NG" and (len(words[-1]) < 2 or not set(words[-1]) & set("AEIOUY"))
-
-
-def cut_short(memo: str, name: str) -> str:
-    """Chữ có vẻ đã bị bỏ sót khi chép tên; rỗng nếu tên có vẻ đủ."""
-    found = spots(memo, name)
-    if lacks_given_name(name):
-        beside = re.match(r"\W*([A-Z]*)", found[0].string[found[0].end() :])[1]
-        return "" if beside in BREAKS else beside
-    missing = [missing_part(m.string[: m.start()], m.string[m.end() :]) for m in found]
-    return missing[0] if all(missing) else ""
-
-
-def before(word: str, memo: str, name: str) -> bool:
-    """Tên này có đứng ngay trước chữ `word` không, ví dụ "SON nho", "Hoa oi"."""
-    return any(re.match(rf"\s+{word}\b", m.string[m.end() :]) for m in spots(memo, name))
-
-
-def is_clear(memo: str, name: str, customer: str) -> bool:
-    """Dòng này có đủ rõ để nói là tiền của khách này hay của người khác không."""
-    text, ours = bank_name(memo), bank_name(customer).split()
-    if before("OI", memo, name):
-        return False  # gọi người nhận tiền thì không phải khách
-    # "vo Trang": vợ của Trang hay người tên Võ Trang?
-    return not (ours and ours[0] != "VO" and re.search(rf"\bVO {ours[-1]}\b", text))
-
-
-def titled(memo: str, word: str) -> bool:
-    """Chữ này có đứng sau danh xưng không, như "chi Chi ck tien"."""
-    return bool(re.search(rf"\b({'|'.join(TITLES)}) {word}\b", bank_name(memo)))
-
-
-def is_word(memo: str, name: str) -> bool:
-    """Tên chỉ có một chữ mà chữ đó nhiều khả năng là từ thường: "chi ck tien", "tien mua giay"."""
-    if titled(memo, name):
-        return False
-    acts = re.search(r"(^|[^\w\s]\s*)TIEN (CK|GUI|CHUYEN|TT|LAY|NHO)\b", bank_name(memo))
-    return name in TITLES or (name == "TIEN" and not acts)
-
-
-def hidden_name(memo: str, names: list[str]) -> str:
-    """Chữ bị coi là danh xưng nhưng có thể là tên khách, như "LE N. CHI", "ck ho a chi"."""
-    title, known = "|".join(TITLES), " ".join(names).split()
-    for word in ("ANH", "CHI", "EM", "BAC", "CHU", "CO", "ONG", "BA"):
-        for m in spots(memo, word) if word not in known else ():
-            before, after = m.string[: m.start()], m.string[m.end() :].lstrip()
-            if not names and (missing_part(before) or re.search(rf"\b({title}) $", before)):
-                return f"{before.split()[-1]} {word}"
-            helped = re.search(rf"\b(CHO|HO|GIUP) ({title}) $", before)
-            if helped and not after.startswith(tuple(names)):
-                return f"{helped[0]}{word}"
-    return ""
-
-
-def is_payee(memo: str, name: str) -> bool:
-    """Nội dung nói rõ khoản này của người này: "tra ho Lan", "cho me Lan", "em la Lan"."""
-    if name in TITLES and not titled(memo, name):
-        return False  # "cho anh Ha": ANH là danh xưng
-    before = rf"\b(CHO|HO|GIUP|LA)( ({'|'.join(TITLES | KIN)}))? $"
-    return any(re.search(before, m.string[: m.start()]) for m in spots(memo, name))
-
-
-def same_person(customer: str, name: str) -> bool:
-    """Tên gọi phải trùng, các chữ còn lại phải nằm trong tên khách hoặc là chữ viết tắt."""
-    ours = bank_name(customer).split()
-    words = re.findall(r"[A-Z]+", bank_name(name))
-    if not ours or not words:
-        return False
-    ho, ten = ours[0], ours[-1]
-    if len(words) == 1 and words[0] in {"".join(ours), ho + ten, ten + ho, "".join(ours[-2:])}:
-        return True
-    account = ten + "".join(word[0] for word in ours[:-1])  # "vietdq": Đinh Quốc Việt
-    if words == [account] and not SYLLABLE.fullmatch(account):
-        return True
-    while len(words) > 1 and words[0] in TITLES.difference(ours):
-        words.pop(0)
-    # Khách NGUYEN VAN AN: nhận "NV AN", "NGUYEN V. AN", "NG VAN AN", không nhận "NGUYEN N. AN".
-    initials = "".join(word[0] for word in ours if word not in words)
-    return ten in words and all(
-        word in ours or word in initials or (word == "NG" and ho == "NGUYEN") for word in words
-    )
 
 
 class Reading(BaseModel):
@@ -204,7 +103,7 @@ class Book:
         for line_id, (text, _) in self.lines.items():
             self.same[text].append(line_id)
         self.readings: dict[str, Reading] = {}
-        self.doubted: dict[str, str] = {}  # tên đã hỏi lại một lần vì có vẻ thiếu chữ
+        self.doubted: dict[str, str] = {}  # câu đã hỏi lại, để không hỏi hai lần
         if path.exists():  # đọc lại để chạy tiếp được khi bị ngắt giữa chừng
             rows = path.read_text(encoding="utf-8").splitlines()
             readings = [Reading.model_validate_json(row) for row in rows]
@@ -215,7 +114,7 @@ class Book:
             for reading in found:
                 self.remember(reading)
         for line_id, (text, _) in self.lines.items():
-            if MARKUP.search(text):  # không đưa cho mô hình, để người xem
+            if steers(text):
                 reading = Reading(line_id=line_id, names=[], payee="", suspicious=True)
                 self.readings[line_id] = reading
 
@@ -238,8 +137,8 @@ class Book:
                     payee = name  # "SON nho HA ck": Hà chuyển giúp, tiền là của Sơn
             if payee and payee not in names:
                 return f"payee '{payee}' phải là một trong names"
-            if (doubt := self.doubt(text, names, payee)) and self.doubted.get(line_id) != payee:
-                self.doubted[line_id] = payee
+            if (doubt := self.doubt(text, names, payee)) and self.doubted.get(line_id) != doubt:
+                self.doubted[line_id] = doubt
                 return f"{doubt} Nếu vẫn đúng thì nộp lại y như cũ"
         self.save(reading.model_copy(update={"names": names, "payee": payee}))
         return ""
@@ -250,12 +149,20 @@ class Book:
             return f"có tên {', '.join(names)} mà chưa có payee, khoản này trả cho ai?"
         if hidden := hidden_name(text, names):
             return f"chữ cuối trong '{hidden}' là danh xưng, hay là tên người?"
+        if left := unlisted(text, names, asking=True):
+            return f"trong '{left[0][0]}', '{left[0][1]}' có phải tên người không?"
         if not payee:
             return ""
+        if follows("NHO", text, payee):
+            return f"'{payee}' đứng sau 'nho' nên chỉ chuyển giúp, vậy ai là người nhờ?"
         if before("OI", text, payee):
             return f"'{payee} oi' là gọi người nhận tiền, có phải người khác mới là khách?"
         if payee.split()[-1] == "TIEN":
             return f"chữ 'TIEN' trong '{payee}' là tên người, hay là tiền trả cho món hàng?"
+        if first := without_verb(text, payee):
+            return f"chữ cuối trong '{payee}' là tên người, hay là việc '{first}' làm?"
+        if is_bought(text, payee):
+            return f"'{payee}' đứng ở chỗ của món hàng, có chắc là tên người không?"
         if missing := cut_short(text, payee):
             return f"chữ '{missing}' đứng cạnh '{payee}' có thuộc tên người này không?"
         if found := [n for n in names if n != payee and is_payee(text, n)]:
@@ -351,24 +258,35 @@ class Book:
         if reading.suspicious or not customer.strip():
             return None
         ours, name = bank_name(customer) == bank_name(holder), reading.payee
-        if lacks_given_name(name) or is_word(text, name):
-            return ours or None  # không rõ tên thì chỉ tin khi chủ tài khoản chính là khách
+        if lacks_given_name(name):  # chỉ tin khi chủ tài khoản là khách, hay đủ chữ cái đầu
+            return ours or is_account(customer, name) or None
+        if follows("NHO", text, name):
+            return None  # "hoa nho Tuan ck": tiền không phải của Tuấn, mà chưa biết ai nhờ
         # Khách có mặt trong giao dịch, nhưng mô hình cho rằng tiền trả cho người khác.
         others = [n for n in reading.names if n != name and not before("OI", text, n)]
-        if name.endswith(" TIEN"):  # "HA TIEN": Hà Tiên, hay tiền của Hà?
-            others.append(name.removesuffix(" TIEN"))
+        others += [m[1] for m in unlisted(text, reading.names)]
+        if first := without_verb(text, name):  # "HA TIEN": Hà Tiên, hay tiền của Hà?
+            others.append(first)
+        if follows("VC|VO CHONG", text, name):  # "vc Hau Thuy": một người, hay hai?
+            others += name.split()
         named = any(same_person(customer, other) for other in others)
         ten = bank_name(customer).split()[-1]
         if ten in TITLES and ten not in name.split() and titled(text, ten):
             named = True  # "cho e chi": mô hình coi là danh xưng, nhưng có thể là khách tên Chi
+        if is_word(text, name) and (named or not others or same_person(customer, name)):
+            return ours or None  # "tt binh giu nhiet": nếu có ai khác thì mới biết không phải khách
         if holder and same_person(holder, name):  # ngân hàng cho biết đủ họ tên của người này
             return ours or (None if named else False)
         if not is_clear(text, name, customer):
             return None
         if same_person(customer, name):
             # Nội dung ghi trả cho người khác thì không gắn, dù mô hình chọn khách này.
-            return None if any(is_payee(text, other) for other in others) else True
-        return None if ours or named or name in bank_name(customer).split() else False
+            # "NV SON" mà chỉ chép SON thì NV cũng phải là của khách.
+            whole = same_person(customer, f"{name} {uncopied(text, name)}")
+            for_other = hidden_name(text, reading.names) or any(is_payee(text, n) for n in others)
+            return True if whole and not for_other else None
+        unsure = named or may_hide(customer, name) or name in bank_name(customer).split()
+        return None if ours or unsure else False
 
     def quote(self, line_id: str) -> str:
         """Điều đọc được ở một dòng, viết cho người duyệt."""
