@@ -20,6 +20,17 @@ WRONG_REF = "wrong_ref"
 UNKNOWN = "unknown"  # không đủ căn cứ, chuyển người xử lý
 KINDS = (FEE_MISMATCH, TIMING, DUPLICATE, REFUND_UNRECORDED, MISSING_RECORD, WRONG_REF)
 
+# Việc cần làm do code quyết định theo loại lệch, mô hình không tự nghĩ ra hành động.
+ACTIONS = {
+    FEE_MISMATCH: "Khiếu nại phí với cổng thanh toán",
+    TIMING: "Chờ sao kê kỳ sau",
+    DUPLICATE: "Tạo yêu cầu hoàn khoản trả thừa",
+    REFUND_UNRECORDED: "Cập nhật đơn thành đã hoàn tiền",
+    MISSING_RECORD: "Tra soát với cổng hoặc ngân hàng",
+    WRONG_REF: "Gắn dòng sao kê vào đơn",
+    UNKNOWN: "Chuyển người xử lý",
+}
+
 
 def contract_fee(amount: int) -> int:
     return (amount * FEE_PERMILLE + 500) // 1000

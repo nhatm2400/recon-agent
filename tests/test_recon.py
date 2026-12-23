@@ -3,12 +3,14 @@ from datetime import date
 
 import pytest
 
-from recon.baseline import Prediction, classify, looks_like
-from recon.generate import Generator
+from recon.baseline import Prediction, by_names, by_rules, looks_like
+from recon.generate import Generator, from_memos
 from recon.match import reconcile
+from recon.memos import Memo
 from recon.models import (
     DUPLICATE,
     FEE_MISMATCH,
+    KINDS,
     MISSING_RECORD,
     OK,
     REFUND_UNRECORDED,
@@ -19,9 +21,11 @@ from recon.models import (
     Order,
     Settlement,
     Truth,
+    bank_name,
     read_csv,
     write_csv,
 )
+from recon.proposals import Book, Reading
 from recon.score import score
 
 REF = "DHABCDEFGH"
@@ -38,7 +42,7 @@ def label(orders, settlement, bank):
     if result.matched:
         assert not result.cases
         return OK
-    return classify(result.cases[0], result.unlinked).label
+    return by_rules(result)[0].label
 
 
 def test_clean_payment_and_recorded_refund_match():
@@ -70,6 +74,7 @@ def test_clean_payment_and_recorded_refund_match():
         ([ORDER], [PAY], [replace(BANK, memo="CTT DHABCDEFGK")], WRONG_REF),
         ([ORDER], [PAY], [replace(BANK, memo="CTT DH ABCD.EFGH")], WRONG_REF),
         ([ORDER], [PAY], [replace(BANK, memo="NGUYEN VAN AN CK")], WRONG_REF),
+        ([ORDER], [PAY], [replace(BANK, memo="VY CK.CT tu 99 NGUYEN VAN AN toi 1")], UNKNOWN),
         ([ORDER], [PAY], [replace(BANK, memo="C AN CK TIEN DON HANG")], UNKNOWN),
     ],
 )
@@ -98,15 +103,83 @@ def test_looks_like_allows_one_typo_only():
     assert not looks_like(REF, "CTT DHABCDEFKK X")
 
 
+def test_a_near_miss_reference_beats_a_matching_name():
+    lines = [
+        replace(BANK, memo="CTT DHABCDEFGK"),
+        replace(BANK, line_id="FT2", memo="NGUYEN VAN AN"),
+    ]
+    assert by_rules(reconcile([ORDER], [PAY], lines))[0].bank_id == "FT1"
+
+
+def test_two_orders_never_share_a_payment():
+    twin = replace(ORDER, ref="DHABCDEFGJ")
+    settlement = [PAY, replace(PAY, txn_id="GW2", ref=twin.ref)]
+    result = reconcile([ORDER, twin], settlement, [replace(BANK, memo="CTT DHABCDEFGK")])
+    assert [p.label for p in by_rules(result)] == [UNKNOWN, UNKNOWN]
+
+
+def test_name_rule_falls_for_goods_that_look_like_names():
+    """Đối thủ của agent: đọc được tên rõ, nhưng tưởng "giay nam" là tiền của khách tên Nam."""
+    for memo, label in (("C AN CK", WRONG_REF), ("AN HOANG CK", MISSING_RECORD)):
+        assert by_names(reconcile([ORDER], [PAY], [replace(BANK, memo=memo)]))[0].label == label
+    nam = replace(ORDER, customer="Lê Văn Nam")
+    fooled = by_names(reconcile([nam], [PAY], [replace(BANK, memo="VY CK GIAY NAM")]))
+    assert fooled[0].bank_id == "FT1"
+
+
+def test_memo_fits_only_customers_who_match_the_shown_parts():
+    memo = Memo("TRAN T. HOA MUA HANG", "Trần Thị Hoa", "ho d ten")
+    assert memo.fits("Trần Thanh Hoa")
+    assert not memo.fits("Trần Minh Hoa")
+    assert not Memo("TT DON HANG", "Trần Thị Hoa", "").fits("Trần Thị Hoa")
+    assert Memo("VO HOA CK", "Võ Thị Hoa", "ho ten").unclear("Trần Minh Hoa")
+    known = Memo("HOA CK", "Trần Thị Hoa", "ten", holder="TRAN THI HOA")
+    assert known.fits("Trần Thị Hoa") and not known.fits("Lê Thị Hoa")
+    assert not known.unclear("Lê Thị Hoa")
+    assert Memo("SON CHUYEN HO C HOA", "Trần Thị Hoa", "ten", helper="SON").unclear("Lê Văn Sơn")
+
+
+def perfect(line_id, memo):
+    """Kết quả của người đọc đúng."""
+    ho, dem, ten = bank_name(memo.person).split()
+    forms = {
+        "": [""],
+        "ten": [ten],
+        "ho ten": [f"{ho} {ten}", f"{ten} {ho}"],
+        "dem ten": [f"{dem} {ten}"],
+        "ho d ten": [f"{ho} {dem[0]}. {ten}", f"{ho} {dem[0]} {ten}"],
+        "h d ten": [f"{ho[0]}{dem[0]} {ten}"],
+        "ho dem ten": [f"{ho}{dem}{ten}", f"{ho} {dem} {ten}"],
+    }[memo.shows]
+    name = next(f for f in forms if f in bank_name(memo.text))
+    names = [n for n in (memo.helper, name) if n]
+    return Reading(line_id=line_id, names=names, payee=name, suspicious=False)
+
+
 @pytest.mark.parametrize("seed", range(10))
-def test_generated_data_never_gives_a_false_match(seed):
+def test_generated_data_and_answers_agree_with_the_code(seed, tmp_path):
     g = Generator(2000, seed).run()
     result = reconcile(g.orders, g.settlement, g.bank)
-    s = score(result, [classify(c, result.unlinked) for c in result.cases], g.truth)
-    assert s["false_matches"] == []
-    assert s["false_alarms"] == []
+    s = score(result, by_rules(result), g.truth)
+    assert (s["false_matches"], s["false_alarms"], s["wrong_links"]) == ([], [], [])
     assert s["matched"] == sum(t.label == OK for t in g.truth)
-    assert all(total > 0 for _, total in s["groups"].values())
+    assert all(s["groups"][kind][1] > 0 for kind in KINDS)
+
+    # Đọc đúng mọi tên thì phải đúng hết: đáp án không đòi hỏi điều dữ liệu không cho biết.
+    book = Book(result, tmp_path / "names-x.jsonl")
+    memos = {i: memo for lines in g.vague.values() for i, memo in lines.items()}
+    assert not any(book.submit(perfect(i, memos[i])) for i in book.lines)
+    s = score(result, [Prediction(p.ref, p.label, p.bank_id) for p in book.proposals()], g.truth)
+    assert (s["wrong"], s["needless"]) == (0, 0)
+
+
+def test_hand_written_memos_become_a_data_set(tmp_path):
+    path = tmp_path / "memos.csv"
+    path.write_text("customer,memo,name,answer\nLê Thị Mơ,Mo ck,MO,wrong_ref\n", encoding="utf-8")
+    g = from_memos(path)
+    result = reconcile(g.orders, g.settlement, g.bank)
+    assert [b.memo for b in result.by_money[result.cases[0].due]] == ["Mo ck"]
+    assert g.truth[0].bank_ids == (g.bank[0].line_id,)
 
 
 def test_score_catches_bad_results():
@@ -120,6 +193,8 @@ def test_score_catches_bad_results():
     assert score(result, [right], truth)["groups"]["all"] == (1, 1)
     assert score(result, [wrong], truth)["groups"]["all"] == (0, 1)
     assert score(result, [], truth)["wrong"] == 1
+    assert score(result, [right], truth)["wrong_links"] == []
+    assert score(result, [wrong], truth)["wrong_links"] == [REF]
 
 
 def test_same_seed_same_files_and_round_trip(tmp_path):
